@@ -6,13 +6,14 @@ import math
 import secrets
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Condition
 from typing import Literal
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -42,7 +43,27 @@ from sensor_analysis.ble_quality import assess_ble_quality
 from sensor_analysis.history import SENSORS, canonical_sensor
 from sensor_read_model import ANALYSIS_RULE_VERSION
 
-app = FastAPI(title="SenseLoop Day 1")
+async def watch_attempt_deadlines():
+    # Keep the sweep in the API process so it sees in-flight GPS and completion receipts.
+    while True:
+        try:
+            await anyio.to_thread.run_sync(advance_due_attempts)
+        except sqlite3.Error:
+            logger.exception("Session deadline check failed")
+        await anyio.sleep(2)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(watch_attempt_deadlines)
+        try:
+            yield
+        finally:
+            tasks.cancel_scope.cancel()
+
+
+app = FastAPI(title="SenseLoop Day 1", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 View = Literal["recommended", "manual", "all"]
 logger = logging.getLogger(__name__)
@@ -529,6 +550,30 @@ def attempt_arrival(arrivals, session_id, credentials, *, protects_deadline=True
         with _attempt_arrivals_changed:
             del arrivals[key]
             _attempt_arrivals_changed.notify_all()
+
+
+def advance_due_attempts():
+    """Avoid creating a DB or taking a writer lock when no session is due."""
+    path = database_path()
+    if not path.is_file():
+        return
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attempts'").fetchone():
+            return
+        due = db.execute("""SELECT 1 FROM attempts
+            WHERE status IN ('GPS_PENDING','ACTIVE','SUBMISSION_GRACE','COMPLETION_PENDING','REWARD_PENDING')
+              AND CASE status
+                WHEN 'GPS_PENDING' THEN gps_deadline
+                WHEN 'ACTIVE' THEN active_deadline
+                WHEN 'SUBMISSION_GRACE' THEN
+                    CASE WHEN json_extract(snapshot, '$.completionReceipt.receivedAt') IS NULL
+                         THEN submission_deadline END
+                WHEN 'COMPLETION_PENDING' THEN json_extract(snapshot, '$.completion.reconciliationDeadlineAt')
+              END < ? LIMIT 1""", (now(),)).fetchone()
+        if due:
+            db.row_factory = sqlite3.Row
+            prepare_attempts(db)
+            advance_attempts(db, now())
 
 
 def advance_attempts(db, stamp):
