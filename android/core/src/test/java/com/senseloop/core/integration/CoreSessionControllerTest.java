@@ -326,6 +326,51 @@ public class CoreSessionControllerTest {
     }
 
     @Test
+    public void gpsDeadlineWithoutFix_waitsForServerAndStopsAfterExpiry() {
+        SessionViewDto pending = FieldSessionEngineTest.startView(CoreRules.DEFAULT_VERSION);
+        server.start.add(ApiResult.success(201, pending));
+        controller.startMission("sensor 01", "ui-1");
+        clock.advanceMs(179_999);
+        controller.tick();
+        assertTrue(server.attemptCalls.isEmpty());
+        SessionViewDto boundary = FieldSessionEngineTest.startView(CoreRules.DEFAULT_VERSION);
+        boundary.serverNow = boundary.gpsDeadlineAt;
+        server.attempt.add(ApiResult.success(200, boundary));
+        clock.advanceMs(1);
+        controller.tick();
+        assertSame(Stage.GPS_PENDING, last().stage);
+        clock.advanceMs(1_999);
+        controller.tick();
+        assertEquals(1, server.attemptCalls.size());
+        SessionViewDto expired = view("FAILED");
+        expired.reasonCode = "GPS_EXPIRED";
+        server.attempt.add(ApiResult.success(200, expired));
+        clock.advanceMs(1);
+        controller.tick();
+        controller.tick();
+        assertEquals(2, server.attemptCalls.size());
+        assertTrue(server.gpsCalls.isEmpty());
+        assertSame(Stage.FAILED, last().stage);
+        assertEquals(1, fieldStops);
+        assertNull(controller.getFieldSessionId());
+    }
+
+    @Test
+    public void gpsFixAtDeadline_attemptsAuthenticationBeforeExpiryCheck() {
+        server.start.add(ApiResult.success(201, FieldSessionEngineTest.startView(CoreRules.DEFAULT_VERSION)));
+        controller.startMission("sensor 01", "ui-1");
+        clock.advanceMs(180_000);
+        controller.onLocation(fix(35));
+        SessionViewDto active = view("ACTIVE");
+        active.serverNow = active.activeAt = "2026-11-22T06:02:50Z";
+        server.gps.add(ApiResult.success(200, active));
+        controller.tick();
+        assertEquals(1, server.gpsCalls.size());
+        assertTrue(server.attemptCalls.isEmpty());
+        assertSame(Stage.ACTIVE, last().stage);
+    }
+
+    @Test
     public void gpsExpired_isTerminalAndStopsField() {
         server.start.add(ApiResult.success(201, FieldSessionEngineTest.startView(CoreRules.DEFAULT_VERSION)));
         controller.startMission("sensor 01", "ui-1");
