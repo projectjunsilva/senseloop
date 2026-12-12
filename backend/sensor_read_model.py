@@ -272,7 +272,7 @@ def read_field_evidence(
 
             if checkpoint is None:
                 zero_rules = read_registered_zero_rules(db, "ble")
-                for sensor, session, payload, binding in observation_rows(db, ids):
+                for sensor, session, payload, binding, verified_at in observation_rows(db, ids):
                     event = json.loads(payload)
                     observed_at = aware_timestamp(event.get("observedAt"))
                     if observed_at is None or observed_at > as_of:
@@ -283,8 +283,9 @@ def read_field_evidence(
                     # A parsed/valid measurement is separate from target presence:
                     # invalid timestamp or packet never cancels actual observation.
                     bound = json.loads(binding) if binding is not None else None
-                    evidence = measurement_time_evidence(event, bound, session)
-                    assessed = assess_ble_quality(event, bound, session, zero_rules=zero_rules)
+                    evidence = measurement_time_evidence(event, bound, session, verified_at=verified_at)
+                    assessed = assess_ble_quality(event, bound, session, verified_at=verified_at,
+                                                  zero_rules=zero_rules)
                     if assessed is not None:
                         ble_quality_rows[sensor].append(assessed)
                     if evidence is not None:

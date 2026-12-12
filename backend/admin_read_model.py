@@ -355,6 +355,7 @@ def verification_detail(db, row, key, include_evidence):
             assessed = decode_field_ble_assessment(compacted[event_id])
         elif qualification == "ACTIVE_QUALIFIED" and reason is None:
             assessed = assess_ble_quality(event, snapshot.get("sensorBinding"), row["session_id"],
+                                          verified_at=audit.get(event_id, {}).get("verifiedAt"),
                                           zero_rules=zero_rules)
         else:
             assessed = None

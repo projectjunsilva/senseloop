@@ -277,6 +277,24 @@ class SessionAndAdminApiTest(TestCase):
         with closing(open_database()) as db:
             self.assertEqual(1, db.execute("SELECT COUNT(*) FROM analysis_recheck_requests").fetchone()[0])
 
+    def test_observation_tolerates_only_bounded_gps_wall_clock_lead(self):
+        uri, anchor = self.activate_general_sensor()
+        self.clock += timedelta(seconds=2)
+        events = []
+        for lead in (259, 500, 501):
+            event = self.target(anchor, 2000, str(lead))
+            event["fixAgeMs"] = 5
+            event["gpsFix"].update(fixAgeMs=5, sampledAt=(
+                self.clock + timedelta(milliseconds=lead - 5)).isoformat())
+            events.append(event)
+        future_fix = self.target(anchor, 2000, "future-offset")
+        future_fix["gpsFix"]["sampledOffsetMs"] += 1
+        future_ad = self.target(anchor, 2001, "future-ad")
+        rows = self.post_events(uri, *events, future_fix, future_ad)
+        self.assertEqual(["ACTIVE_QUALIFIED", "ACTIVE_QUALIFIED", "SESSION_ONLY", "SESSION_ONLY", None],
+                         [r["qualification"] for r in rows])
+        self.assertEqual("OBSERVATION_TIME_INVALID", rows[-1]["reasonCode"])
+
     def test_qualified_observation_only_queues_once_and_rolls_back_with_storage(self):
         uri, anchor = self.activate_general_sensor()
         self.clock += timedelta(seconds=2)
@@ -554,6 +572,50 @@ class SessionAndAdminApiTest(TestCase):
         self.assertEqual("COMPLETED", paid["status"])
         self.assertNotEqual("GHOST", paid["reward"]["monster"]["element"])
         self.assertNotIn("COLLECTION_SUCCESS", [g["type"] for g in paid["reward"]["grants"]])
+
+    def _complete_with_sensor_lead(self, lead_ms, expected_valid):
+        uri, anchor = self.activate_general_sensor()
+        measured = self.clock + timedelta(seconds=33)
+        self.clock = measured - timedelta(milliseconds=lead_ms)
+        event = self.target(anchor, 2000)
+        packet = bytes.fromhex("0b161a18 1c02 3408") + int(measured.timestamp()).to_bytes(4, "little")
+        event.update(packetParsed=True, measuredAt=measured.isoformat(), verifiedAt=measured.isoformat(),
+                     advertisement={"bleName": "sensor 02", "rawEncoding": "BASE64",
+                                    "rawData": b64encode(packet).decode()})
+        result, = self.post_events(uri, event)
+        self.assertEqual(("STORED", "ACTIVE_QUALIFIED"), (result["status"], result["qualification"]))
+
+        # The original audit must win over the client field, replay time and later evaluation.
+        self.clock += timedelta(seconds=75)
+        self.assertEqual("REPLAYED", self.post_events(uri, event)[0]["status"])
+        payload = self.ghost_payload(anchor)
+        payload.update(outcomeClaim="OBSERVED_COMPLETE", activeQualifiedTargetObserved=True,
+                       targetObserved=True, observedEventIds=["late"], qualifiedNegativeScanMs=2000)
+        payload["observationManifest"].update(targetEventCount=1, eventIds=["late"])
+        paid = self.client.post(uri + "/submissions", headers=self.player, json=payload).json()
+        self.assertEqual("COMPLETED", paid["status"], paid)
+        self.assertNotEqual("GHOST", paid["reward"]["monster"]["element"])
+        grants = [g["type"] for g in paid["reward"]["grants"]]
+        self.assertEqual(int(expected_valid), grants.count("COLLECTION_SUCCESS"))
+        refresh_field_ble_checkpoints(database_path(), as_of=self.clock)
+        with closing(open_database()) as db:
+            row = db.execute("SELECT * FROM attempts WHERE session_id=?", (uri.rsplit("/", 1)[1],)).fetchone()
+            event_ref, = verification_detail(db, row, "fixture-key", True)["observedEventRefs"]
+            self.assertEqual(expected_valid, event_ref["measurementValidity"]["measuredAt"])
+            encoded, stamp = db.execute("SELECT assessment_json,measurement_json FROM field_ble_inputs").fetchone()
+            item = decode_field_ble_assessment(encoded)
+            self.assertEqual(expected_valid, stamp is not None)
+            self.assertEqual(measured if expected_valid else None, item.measured_at)
+            self.assertEqual(() if expected_valid else ("FUTURE_TIMESTAMP",), item.input_errors)
+
+    def test_sensor_just_below_verification_limit(self):
+        self._complete_with_sensor_lead(29999, True)
+
+    def test_sensor_at_verification_limit(self):
+        self._complete_with_sensor_lead(30000, True)
+
+    def test_sensor_beyond_verification_limit_preserves_ad_without_bonus(self):
+        self._complete_with_sensor_lead(30001, False)
 
     def test_raw_retention_keeps_reward_audit_and_observation_replay(self):
         uri, anchor = self.activate_general_sensor()
