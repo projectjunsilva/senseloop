@@ -12,6 +12,9 @@
         <ImageView android:layout_width="36dp" android:layout_height="36dp" android:layout_marginEnd="8dp" android:importantForAccessibility="no" android:src="@drawable/coin" />
         <TextView android:id="@+id/txtRewardTotal" style="@style/UiSectionTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:padding="6dp" android:fontFamily="sans-serif-rounded" />
       </LinearLayout>
+      <TextView android:id="@+id/txtRewardDetails" style="@style/UiText"
+          android:layout_width="match_parent" android:layout_height="wrap_content"
+          android:layout_marginBottom="10dp" android:gravity="center" android:lineSpacingExtra="2dp" />
       <Button android:id="@+id/btnRewardCollection" style="@style/UiPrimaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="도감 보기" android:drawableStart="@drawable/icon_book_white" android:drawablePadding="8dp" />
       <Button android:id="@+id/btnRewardMissions" style="@style/UiSecondaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="다음 탐험 고르기" />
     </LinearLayout>

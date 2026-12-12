@@ -21,10 +21,10 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.text.NumberFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
+
+import static kr.ac.cbnu.senseloop.GamePresentation.formatCoins;
 
 import kr.ac.cbnu.senseloop.corebridge.CoreIntegration;
 import kr.ac.cbnu.senseloop.corebridge.CorePermissions;
@@ -102,6 +102,7 @@ public class MainActivity extends Activity {
     private CoreUiAdapter coreAdapter;
     private UiIntegrationContract.GameSummary liveGame;
     private UiIntegrationContract.WalletSummary liveWallet;
+    private Long hudBalanceUnits;
     private UiIntegrationContract.PickaxeSummary livePickaxe;
     private UiIntegrationContract.MissionItem liveSelectedMission;
     private List<UiIntegrationContract.MissionItem> liveRecommended;
@@ -191,6 +192,7 @@ public class MainActivity extends Activity {
         if (summary == null) return;
         runOnUiThread(() -> {
             liveGame = summary;
+            hudBalanceUnits = summary.balanceUnits;
             bindGameHud();
             gameLoadFailed = false;
             if (screen == Screen.MISSIONS) bindMissions();
@@ -243,6 +245,7 @@ public class MainActivity extends Activity {
         if (summary == null) return;
         runOnUiThread(() -> {
             liveWallet = summary;
+            hudBalanceUnits = summary.balanceUnits;
             hideSurfaceState(UiIntegrationContract.Surface.WALLET);
             bindGameHud();
             settlementPending = false;
@@ -428,8 +431,6 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (integrations == null || activeSessionId == null || !activeSessionId.equals(reward.sessionId)) return;
             committedReward = reward;
-            liveInventory = null;
-            liveCollection = null;
             if (canRevealCommittedReward()) {
                 if (screen == Screen.REWARD) bindReward();
                 else if (screen != Screen.DEVELOPER) show(Screen.REWARD);
@@ -570,9 +571,9 @@ public class MainActivity extends Activity {
     private void bindGameHud() {
         TextView coins = findViewById(R.id.txtHudCoins);
         if (coins == null) return;
-        coins.setText(liveWallet != null ? formatCoins(liveWallet.balanceUnits) + " 코인"
-                : liveGame != null ? formatCoins(liveGame.balanceUnits) + " 코인"
-                : integrations == null ? "미리보기 · 코인 —" : "코인 확인 중…");
+        coins.setText(integrations == null ? "미리보기 · 코인 —"
+                : hudBalanceUnits != null ? formatCoins(hudBalanceUnits) + " 코인"
+                : screen == Screen.REWARD ? "잔액 미확인" : "코인 확인 중…");
         android.widget.ProgressBar collection = findViewById(R.id.progressHudCollection);
         if (liveCollection != null && !liveCollection.slots.isEmpty()) {
             int discovered = 0;
@@ -669,7 +670,8 @@ public class MainActivity extends Activity {
             return;
         }
         for (UiIntegrationContract.MissionItem item : data) {
-            addExploration(list, placeName(item.locationName), missionAvailability(item), item);
+            addExploration(list, placeName(item.locationName),
+                    GamePresentation.missionLabel(item) + "\n" + missionAvailability(item), item);
         }
     }
 
@@ -917,6 +919,15 @@ public class MainActivity extends Activity {
             show(Screen.VERIFY);
             return;
         }
+        if (integrations != null) {
+            // The matching COMPLETED response supersedes pre-hatch wallet and inventory data.
+            liveWallet = null;
+            liveGame = null;
+            liveInventory = null;
+            liveCollection = null;
+            hudBalanceUnits = GamePresentation.confirmedBalance(reward);
+            bindGameHud();
+        }
         UiIntegrationContract.ArtworkKey key = rewardArtwork(reward);
         ImageView artwork = findViewById(R.id.imgRewardMonster);
         artwork.setVisibility(key == null ? View.GONE : View.VISIBLE);
@@ -929,6 +940,7 @@ public class MainActivity extends Activity {
             artwork.setContentDescription(name);
         }
         setText(R.id.txtRewardMonster, name);
+        setText(R.id.txtRewardDetails, GamePresentation.rewardDetails(reward));
         visibility(R.id.txtRewardNew, reward.newDiscovery);
         setText(R.id.txtRewardTotal, "+" + formatCoins(
                 reward.fieldGapBonusUnits + reward.collectionBonusUnits) + " 코인");
@@ -941,12 +953,6 @@ public class MainActivity extends Activity {
             rewardAnimatedSessionId = reward.sessionId;
             animateRewardReveal();
         }
-    }
-
-    private String formatCoins(long units) {
-        NumberFormat format = NumberFormat.getNumberInstance(Locale.KOREA);
-        format.setMaximumFractionDigits(5);
-        return format.format(CoinFormat.coinsFromUnits(units));
     }
 
     private UiIntegrationContract.ArtworkKey rewardArtwork(UiIntegrationContract.RewardSummary reward) {
@@ -1278,6 +1284,9 @@ public class MainActivity extends Activity {
         setText(R.id.txtShopPending, preview ? "받을 수 있는 코인 약 73개" : liveWallet == null
                 ? "받을 수 있는 코인 확인 중" : "받을 수 있는 코인 약 "
                 + formatCoins(liveWallet.estimatedPendingUnits) + "개");
+        String settled = liveWallet == null ? null : GamePresentation.serverTime(liveWallet.lastSettledAt);
+        setText(R.id.txtShopSettlement, "생산 코인은 최대 8시간까지 쌓여요."
+                + (settled == null ? "" : "\n마지막 정산  " + settled));
         setText(R.id.txtShopPickaxe, preview ? "곡괭이 Lv.2" : livePickaxe == null
                 ? "곡괭이 불러오는 중" : "곡괭이 Lv." + livePickaxe.level);
         setText(R.id.txtShopEffect, "기본 채굴 속도 (DPS)\nLv.1  1.0 → Lv.2  1.2 → Lv.3  1.4\n강화하면 알을 더 빠르게 깨뜨릴 수 있어요.");
