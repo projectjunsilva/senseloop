@@ -5,6 +5,7 @@ import sqlite3
 import unittest
 from contextlib import closing, redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
+from functools import partial
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -20,6 +21,7 @@ from direct_history_pipeline import collect_direct_window
 from test_sensor_read_model import HistorySource
 from field_ble_quality_store import RefreshResult, STORE_VERSION, refresh_field_ble_checkpoints
 from history_database import HistoryDatabaseUnavailable
+from sensor_analysis.history import SENSORS
 from test_ble_measurement_time import binding, event
 
 NOW=datetime(2026,12,10,4,tzinfo=timezone.utc)
@@ -346,6 +348,46 @@ class AnalysisReevaluationTest(unittest.TestCase):
         self.assertEqual([], self.rows("SELECT code FROM analysis_reason_episodes"))
         self.assertEqual(1, self.cycle(publish=publish_analysis).processed)
         self.assertEqual([("BLE_DATA_STALE",)], self.rows("SELECT code FROM analysis_reason_episodes"))
+
+    def worker_once(self, expected=0):
+        output = io.StringIO()
+        cycle = partial(run_analysis_cycle, clock=lambda: self.clock)
+        with patch("sys.argv", ["analysis_recheck_worker", "--db", str(self.path), "--once"]), \
+                patch("analysis_recheck_worker.run_analysis_cycle", cycle), redirect_stdout(output):
+            self.assertEqual(expected, main())
+        return json.loads(output.getvalue())
+
+    def test_full_worker_reviews_stored_kst_day_and_skips_event_and_idle_polls(self):
+        midnight = NOW.replace(hour=15) - timedelta(days=1)
+        first = midnight - timedelta(days=1)
+        for index, sensor in enumerate(SENSORS):
+            rows = [{"sensor": sensor, "mode": "direct", "timestamp": (first + timedelta(minutes=i)).timestamp(),
+                     "temp": 10 + i, "co2": 500} for i in range(30)] if index < 10 else []
+            source = HistorySource(rows)
+            window = collect_direct_window(self.path, source, sensor=sensor, start=first,
+                                           end=midnight, clock=lambda: self.clock)
+            self.assertTrue(window.complete)
+        report = self.worker_once()
+        self.assertEqual((34, "CHECKED"), (report["sensors"], report["temperatureReview"]))
+        basis = self.rows("SELECT day, q33, q67 FROM game_temperature_basis")
+        self.assertEqual([("2026-12-09", "19.00", "30.00")], basis)
+        with patch("analysis_recheck_worker.publish_temperature_basis") as review:
+            self.assertEqual("IDLE", self.worker_once()["status"])
+            self.request("single-sensor")
+            self.assertFalse(self.worker_once()["full"])
+            review.assert_not_called()
+        self.move(60)
+        self.assertEqual("CHECKED", self.worker_once()["temperatureReview"])
+        self.assertEqual(basis, self.rows("SELECT day, q33, q67 FROM game_temperature_basis"))
+        self.assertEqual([(1,)], self.rows("SELECT COUNT(*) FROM game_temperature_evaluations"))
+
+    def test_temperature_review_error_preserves_committed_sensor_results(self):
+        with patch("analysis_recheck_worker.publish_temperature_basis", side_effect=sqlite3.OperationalError()):
+            report = self.worker_once(expected=1)
+        self.assertEqual(("EVALUATED", "DEFERRED"), (report["status"], report["temperatureReview"]))
+        self.assertEqual([(34,)], self.rows("SELECT COUNT(*) FROM analysis_recheck_progress"))
+        self.move(60)
+        self.assertEqual("CHECKED", self.worker_once()["temperatureReview"])
 
     def test_cli_logs_aggregate_and_missing_db_refuses_create(self):
         out=io.StringIO()
