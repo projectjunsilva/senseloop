@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 
 from analysis_policy import SETTINGS
 
+MAX_MEASUREMENT_LEAD = timedelta(seconds=30)
 BLE_STALE_AFTER = timedelta(seconds=SETTINGS.ble_stale_seconds)
 
 
@@ -71,7 +72,7 @@ class BleMeasurementTime:
         return "BLE_DATA_STALE" if self.age >= BLE_STALE_AFTER else None
 
 
-def measurement_time_evidence(event, binding, session_id):
+def measurement_time_evidence(event, binding, session_id, *, verified_at=None):
     """Return valid timestamp evidence, or None (never fabricate a timestamp).
 
     Caller admits only server-verified, stored ACTIVE target observations.
@@ -110,10 +111,12 @@ def measurement_time_evidence(event, binding, session_id):
         return None
     if measured != datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=epoch):
         return None
-    # Existing backend admits no measuredAt after observedAt; keep this
-    # stricter upstream gate rather than relaxing it to the +30s input policy.
+    # FR-46: use only the original server audit. Replays and client fields
+    # must never move this boundary. Legacy rows without an audit stay strict.
     if measured > observed:
-        return None
+        verified = aware_timestamp(verified_at)
+        if verified is None or verified < observed or measured - verified > MAX_MEASUREMENT_LEAD:
+            return None
     return BleMeasurementTime(session_id, event_id, packet_type, observed, measured)
 
 

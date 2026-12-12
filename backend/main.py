@@ -416,8 +416,8 @@ EARTH_RADIUS_M = 6_371_000
 ACTIVE_MS = 300_000
 GRACE_MS = 600_000
 FIX_AGE_MS = 30_000
-# OUT_OF_RANGE only. Phone GPS time led the server-anchored event by 259 ms in field testing.
-EXIT_SAMPLE_MAX_LEAD = timedelta(milliseconds=500)
+# Only the optional handset wall clock can lead by this much, never the monotonic fix.
+GPS_SAMPLE_MAX_LEAD = timedelta(milliseconds=500)
 
 
 COLLECTION_SUCCESS_UNITS = 5_000_000
@@ -978,7 +978,6 @@ def qualify_observation(event, row, snapshot, received):
     if (
         abs(elapsed_ms - event.offsetMs) > 1
         or event.observedAt > min(received, datetime.fromisoformat(deadline))
-        or (event.measuredAt is not None and event.measuredAt > event.observedAt)
         or received - event.observedAt > timedelta(days=7)
     ):
         return None, "OBSERVATION_TIME_INVALID"
@@ -994,8 +993,9 @@ def qualify_observation(event, row, snapshot, received):
     fix_age = fix.fixAgeMs + event.offsetMs - fix.sampledOffsetMs
     valid = (
         fix.sampledOffsetMs <= event.offsetMs
-        and (fix.sampledAt is None or fix.sampledAt <= event.observedAt)
         and event.fixAgeMs == fix_age <= settings["maxFixAgeMs"]
+        and (fix.sampledAt is None or
+             fix.sampledAt - event.observedAt + timedelta(milliseconds=fix_age) <= GPS_SAMPLE_MAX_LEAD)
         and event.distanceMeters == fix.distanceMeters <= settings["startRadiusMeters"]
         and event.accuracyMeters == fix.accuracyMeters <= settings["startAccuracyMeters"]
         and device.offsetMs == event.offsetMs
@@ -1301,7 +1301,8 @@ def completion_measurements(db, row, body, snapshot):
     included_ids = set(body.observedEventIds)
     zero_rules = read_registered_zero_rules(db, "ble")
     observations = db.execute(
-        """SELECT event_id, payload FROM observations
+        """SELECT event_id, payload, verified_at FROM observations
+           LEFT JOIN observation_audit USING(session_id, event_id)
            WHERE session_id=? AND qualification='ACTIVE_QUALIFIED' AND reason IS NULL""",
         (row["session_id"],),
     )
@@ -1312,7 +1313,7 @@ def completion_measurements(db, row, body, snapshot):
         if event["offsetMs"] > body.conditionMetOffsetMs:
             continue
         assessed = assess_ble_quality(event, snapshot["sensorBinding"], row["session_id"],
-                                      zero_rules=zero_rules)
+                                      verified_at=observation["verified_at"], zero_rules=zero_rules)
         if assessed is not None:
             yield event["offsetMs"], event["eventId"], assessed
 
@@ -1774,7 +1775,7 @@ def valid_termination(row, body, snapshot, received):
         fix.sampledOffsetMs <= body.offsetMs
         # The monotonic offset and age determine ordering and freshness. Only the
         # optional phone wall clock may lead; the event itself must still be on time.
-        and (fix.sampledAt is None or fix.sampledAt - body.occurredAt <= EXIT_SAMPLE_MAX_LEAD)
+        and (fix.sampledAt is None or fix.sampledAt - body.occurredAt <= GPS_SAMPLE_MAX_LEAD)
         and fix.fixAgeMs + body.offsetMs - fix.sampledOffsetMs <= settings["maxFixAgeMs"]
         and fix.accuracyMeters <= settings["startAccuracyMeters"]
         and fix.distanceMeters > settings["startRadiusMeters"]
