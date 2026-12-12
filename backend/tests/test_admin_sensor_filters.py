@@ -99,6 +99,87 @@ class AdminSensorFiltersTest(unittest.TestCase):
         self.assertIn("센서 0대 / 전체 34대", page)
         self.assertIn("조건에 맞는 센서가 없습니다.", page)
 
+    def test_state_counts_use_filtered_list_even_with_other_sensor_selected(self):
+        cases = (
+            ({}, [1, 3, 30, 0]),
+            (dict(need="HIGH", sensor=sensor(5)), [1, 1, 0, 0]),
+            (dict(state="PENDING", need="HIGH"), [0, 0, 0, 0]),
+        )
+        for query, expected in cases:
+            with self.subTest(query=query):
+                page = self.page(**query)
+                counts = re.findall(r'<li class="count [^"]+">([^<]+) <strong>([0-9]+)대</strong>', page)
+                self.assertEqual(["점검 후보", "주의", "판정 보류", "정상"], [name for name, _ in counts])
+                self.assertEqual(expected, [int(n) for _, n in counts])
+                self.assertEqual(sum(expected), len(self.rows(page)))
+
+    def test_overview_separates_reasons_from_missing_inputs_and_previous_reading(self):
+        page = self.page(sensor=sensor(2)).split('id="sensor-list"', 1)[0]
+        findings, missing = page.split("<h4>정보 부족</h4>")
+        self.assertIn("<li>Direct 지연 · 5분 이상</li>", findings)
+        self.assertIn("<li>최신 Direct 자료</li>", missing)
+        self.assertIn("연구실 연결 실패 · 이전 측정값 표시", missing)
+        self.assertIn("2026-12-10 20:49:00", missing)
+        empty = self.page(sensor=sensor(5)).split('id="sensor-list"', 1)[0]
+        self.assertNotIn("이전 측정값 표시", empty)
+        self.assertNotIn("<li>확인된 활성 사유 없음</li>", empty)
+        quality = self.rows(self.page())[sensor(6)]
+        for reason in ("일시 측정 오류", "지속 측정 오류"):
+            self.assertIn(f"<li>Direct · 온도 · {reason}</li>", quality)
+
+    def test_only_measurement_errors_use_warning_style(self):
+        valid = self.page(sensor=sensor(1), panel="measurements")
+        invalid = self.page(sensor=sensor(6), panel="measurements")
+        self.assertIn('<p class="muted">저장된 입력·항목 오류 없음</p>', valid)
+        self.assertIn('<p class="history-warnings">허용 범위 밖', invalid)
+
+    def test_board_preserves_number_order_query_and_selection(self):
+        page = self.page(sort="need", sensor=sensor(2))
+        board = page.split('<nav class="board"', 1)[1].split("</nav>", 1)[0]
+        links = re.findall(r'<a class="tile [^"]+" href="([^"]+)"([^>]*)>([0-9]+)</a>', board)
+        self.assertEqual(list(range(1, 35)), [int(n) for _, _, n in links])
+        self.assertEqual([sensor(1), sensor(6)], list(self.rows(page))[:2])
+        for href, attrs, number in links:
+            params = parse_qs(urlsplit(unescape(href)).query)
+            self.assertEqual(["need"], params["sort"])
+            self.assertEqual([f"sensor {number}"], params["sensor"])
+            self.assertEqual(number == "02", 'aria-current="true"' in attrs)
+        self.assertIn('aria-label="sensor 02 · 주의 · 재확인 중간"', board)
+
+    def test_board_respects_filters_and_high_shortcut_uses_whole_campus(self):
+        page = self.page(state="CAUTION")
+        self.assertIn('재확인 높음 <strong>2대</strong>', page)
+        self.assertEqual(3, page.count('class="tile caution"'))
+        self.assertNotIn('class="tile inspection_candidate"', page)
+        self.assertNotIn('<nav class="board"', self.page(state="PENDING", need="HIGH"))
+        self.assertNotIn("<script", page)
+        self.assertIn('class="tile pending"', self.page())
+        self.assertIn('class="tile inspection_candidate"', self.page(need="HIGH"))
+
+    def test_pager_uses_filtered_sort_and_keeps_period_without_old_cursor(self):
+        page = self.page(sensor=sensor(6), need="HIGH", sort="direct_newest",
+                         panel="reasons", rh_days="30")
+        pager = page.split('<nav class="pager"', 1)[1].split("</nav>", 1)[0]
+        self.assertIn("1 / 2", pager)
+        self.assertIn('aria-disabled="true">← 이전', pager)
+        url = unescape(re.search(r'href="([^"]+)"', pager)[1])
+        params = parse_qs(urlsplit(url).query)
+        self.assertEqual(["sensor 01"], params["sensor"])
+        self.assertEqual(["reasons"], params["panel"])
+        self.assertEqual(["30"], params["rh_days"])
+        self.assertEqual(["HIGH"], params["need"])
+        self.assertNotIn("rh_before_id", params)
+
+    def test_removing_one_filter_keeps_other_filters_and_selected_panel(self):
+        page = self.page(sensor=sensor(2), panel="quality", state="CAUTION", need="HIGH")
+        self.assertIn("선택한 센서는 현재 필터 결과에 없습니다", page)
+        link = re.search(r'href="([^"]+)" aria-label="재확인 · 높음 해제"', page)[1]
+        params = parse_qs(urlsplit(unescape(link)).query)
+        self.assertEqual(["ALL"], params["need"])
+        self.assertEqual(["CAUTION"], params["state"])
+        self.assertEqual(["sensor 02"], params["sensor"])
+        self.assertEqual(["quality"], params["panel"])
+
     def test_quality_reason_matches_real_persisted_code(self):
         self.assertEqual([sensor(6)], self.ids(reason="PERSISTENT_MEASUREMENT_ERROR",
                                               state="INSPECTION_CANDIDATE", need="HIGH"))
@@ -156,6 +237,11 @@ class AdminSensorFiltersTest(unittest.TestCase):
         page = self.page(reason="DIRECT_STALE")
         self.assertEqual([sensor(1)], list(self.rows(page)))
         self.assertIn("현장 BLE 판정 보류", self.rows(page)[sensor(1)])
+        detail = self.page(sensor=sensor(1)).split('id="sensor-list"', 1)[0]
+        active, missing = detail.split("<h4>활성 사유</h4>")[1].split("<h4>정보 부족</h4>")
+        self.assertIn("Direct 장시간 미갱신", active)
+        self.assertNotIn("현장 BLE 판정 보류", active)
+        self.assertIn("현장 BLE 판정 보류", missing)
 
     def test_low_is_not_unknown_in_order(self):
         # NORMAL currently requires all input contracts, including known-problem

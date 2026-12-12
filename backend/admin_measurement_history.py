@@ -173,8 +173,10 @@ def record_table(history: MeasurementHistory) -> str:
             f"<td>{field_text(item.gas)} ppm<small>{escape(GAS_NAMES.get(item.gas_kind, '가스 종류 미확정'))}"
             f" · {error_label(item.gas.error) if item.gas.error else '정상 범위'}</small></td></tr>"
         )
+    summary = (f'<p class="history-warnings">{warnings}</p>' if warnings
+               else '<p class="muted">저장된 입력·항목 오류 없음</p>')
     return (
-        f'<p class="history-warnings">{warnings or "저장된 입력·항목 오류 없음"}</p>'
+        f'{summary}'
         '<p class="muted">최근 20개 고유 원본 기록 · 시각 오류가 있는 행은 항목이 정상 범위여도 그래프에서 제외됩니다.</p>'
         '<div class="table-wrap"><table class="measurement-table">'
         '<thead><tr><th scope="col">측정 시각 (KST)</th>'
