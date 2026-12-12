@@ -137,6 +137,7 @@ public final class CoreSessionController {
     private SessionViewDto lastEngineView;
     private GpsAuthRequest gpsInFlight;
     private long gpsNextAttemptMs;
+    private long gpsDeadlineCheckMs;
     private int gpsFailures;
     private final Map<String, Retry> submissions = new HashMap<String, Retry>();
     private final Map<String, CancelRequest> cancels = new HashMap<String, CancelRequest>();
@@ -244,7 +245,7 @@ public final class CoreSessionController {
     /** REQUEST_GPS_AUTH. 조건을 만족하는 표본이 있으면 바로 보낸다(tick에서도 자동으로 보낸다). */
     public void requestGpsAuth() {
         gpsNextAttemptMs = 0;
-        maybeSendGps(nowMs());
+        maybeSendGps(nowMs(), null);
     }
 
     /** REFRESH_ORIGINAL_SESSION */
@@ -382,7 +383,7 @@ public final class CoreSessionController {
                 endHandled = true;
                 onActivityEnded(current);
             }
-            maybeSendGps(now);
+            maybeSendGps(now, d.remainingMs);
         }
         for (Map.Entry<String, Retry> e : new HashMap<String, Retry>(submissions).entrySet()) {
             if (e.getValue().nextAttemptMs <= now) sendSubmission(e.getKey(), e.getValue(), now);
@@ -463,18 +464,26 @@ public final class CoreSessionController {
         lastEngineView = null;
         gpsInFlight = null;
         gpsNextAttemptMs = 0;
+        gpsDeadlineCheckMs = 0;
         gpsFailures = 0;
         applyView(view);
         if (engine != null) io.startFieldInputs(engine.getTarget());
     }
 
-    private void maybeSendGps(long now) {
+    private void maybeSendGps(long now, Long remainingMs) {
         if (engine == null || engine.isActivityEnded() || engine.getPhase() != Phase.GPS_PENDING) {
             return;
         }
         if (now < gpsNextAttemptMs) return;
         GpsAuthRequest req = gpsInFlight != null ? gpsInFlight : engine.gpsAuthCandidate(ids.newUuid());
-        if (req == null) return;
+        if (req == null) {
+            // 기한에 유효한 표본이 없을 때만 서버 판정을 확인한다. 다음 표본의 인증은 지연하지 않는다.
+            if (remainingMs != null && remainingMs == 0 && now >= gpsDeadlineCheckMs) {
+                gpsDeadlineCheckMs = now + GPS_RETRY_MIN_INTERVAL_MS;
+                refresh(engine.getSessionId());
+            }
+            return;
+        }
         gpsInFlight = req;
         String sessionId = engine.getSessionId();
         ApiResult<SessionViewDto> r = api.authenticateGps(sessionId, req);

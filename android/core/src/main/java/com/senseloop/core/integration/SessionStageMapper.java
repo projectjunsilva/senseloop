@@ -60,6 +60,8 @@ public final class SessionStageMapper {
             return Storage.CONFIRMED_STORED;
         }
         if (submissionOutstanding) return Storage.UNKNOWN;
+        // 서버가 접수만 확인한 단계에서는 취소 요청을 허용한다. 저장과의 경합은 서버가 판정한다.
+        if (hasReceiptOnly(v, stage)) return Storage.CONFIRMED_NOT_STORED;
         boolean nothingReceived = v.receivedAt == null && v.processingPhase == null;
         if (isActivityOrGrace(stage) && nothingReceived) return Storage.CONFIRMED_NOT_STORED;
         return Storage.UNKNOWN;
@@ -87,9 +89,12 @@ public final class SessionStageMapper {
 
     /** Whether a locally frozen body can be sent while the server has no saved completion. */
     public static boolean canRetryFrozenSubmission(SessionViewDto v) {
-        return v != null && v.storedAt == null && (acceptsFirstSubmission(v)
-                || (stageOf(v) == Stage.RECEIVING && v.receivedAt != null
-                    && ("ACTIVE".equals(v.status) || "SUBMISSION_GRACE".equals(v.status))));
+        return v != null && v.storedAt == null && (acceptsFirstSubmission(v) || hasReceiptOnly(v, stageOf(v)));
+    }
+
+    private static boolean hasReceiptOnly(SessionViewDto v, Stage stage) {
+        return stage == Stage.RECEIVING && v.receivedAt != null
+                && ("ACTIVE".equals(v.status) || "SUBMISSION_GRACE".equals(v.status));
     }
 
     private static boolean isActivityOrGrace(Stage s) {
