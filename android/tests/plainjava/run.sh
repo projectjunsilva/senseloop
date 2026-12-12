@@ -8,6 +8,7 @@ javac --release 17 -encoding UTF-8 -d "$output" \
   "${core_sources[@]}" \
   app/src/main/java/kr/ac/cbnu/senseloop/UiSessionPolicy.java \
   app/src/main/java/kr/ac/cbnu/senseloop/CoinFormat.java \
+  app/src/main/java/kr/ac/cbnu/senseloop/GamePresentation.java \
   app/src/main/java/kr/ac/cbnu/senseloop/UiIntegrationContract.java \
   app/src/main/java/kr/ac/cbnu/senseloop/UiMissionPolicy.java \
   app/src/main/java/kr/ac/cbnu/senseloop/corebridge/GameEconomyActions.java \

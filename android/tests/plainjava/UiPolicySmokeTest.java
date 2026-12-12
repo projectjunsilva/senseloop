@@ -1,4 +1,6 @@
 import kr.ac.cbnu.senseloop.CoinFormat;
+import kr.ac.cbnu.senseloop.GamePresentation;
+import kr.ac.cbnu.senseloop.UiIntegrationContract.RewardSummary;
 import kr.ac.cbnu.senseloop.UiMissionPolicy;
 import kr.ac.cbnu.senseloop.UiIntegrationContract.MissionItem;
 import kr.ac.cbnu.senseloop.UiSessionPolicy;
@@ -21,6 +23,25 @@ public class UiPolicySmokeTest {
                 "Zero cooldown alone does not prove eligibility");
         yes(UiMissionPolicy.canSelect(new MissionItem("a", "campus", "manual", null, null, true, 0)),
                 "Fresh eligible response enables selection");
+        MissionItem recommended = new MissionItem("sensor 07", "campus", "recommended", null, 0, true, 0);
+        MissionItem manual = new MissionItem("sensor 31", "campus", "manual", null, null, true, 0);
+        yes(GamePresentation.missionLabel(recommended).equals("센서 07 · 추천 0점"), "Real zero score");
+        yes(GamePresentation.missionLabel(manual).equals("센서 31"), "No invented manual score");
+        RewardSummary paid = new RewardSummary("s1", "epic-ice", "빙화리", "EPIC", "ICE", true,
+                80000000, 5000000, 98750000, true, "2026-12-13T14:55:00.123456Z", "2026-12-14T00:25:00+09:00");
+        String details = GamePresentation.rewardDetails(paid);
+        yes(details.contains("에픽 · 얼음") && details.contains("수집 성공 +50") && details.contains("공백 해소 +800"),
+                "Reveal both committed grants and the final monster");
+        yes(details.contains("12/13 23:55:00") && details.contains("12/14 00:25:00"), "KST across midnight");
+        yes(GamePresentation.confirmedBalance(paid) == 98750000, "Use committed balance, not grant sum");
+        RewardSummary unknown = new RewardSummary("s2", "normal-ghost", "안개콩", "NORMAL", "GHOST", false,
+                0, 0, 0, false, null, "bad");
+        yes(GamePresentation.confirmedBalance(unknown) == null, "Missing balance stays unknown");
+        yes(GamePresentation.rewardDetails(unknown).equals("일반 · 고스트\n추가 보너스 없음"),
+                "No artificial cooldown, completion time or collection grant");
+        RewardSummary zero = new RewardSummary("s3", "normal-fire", "", "NORMAL", "FIRE", false,
+                0, 0, 0, true, null, null);
+        yes(GamePresentation.confirmedBalance(zero) == 0, "Real zero balance stays visible");
         UiSessionPolicy.Stage s = UiSessionPolicy.Stage.RECEIVING;
         yes(UiSessionPolicy.canRequestCancel(s, true), "RECEIVING before storedAt may request cancel");
         yes(!UiSessionPolicy.canRequestCancel(s, false), "RECEIVING unknown/after storedAt is not cancellable");
