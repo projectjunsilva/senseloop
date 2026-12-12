@@ -3,6 +3,7 @@
 import os
 import secrets
 import sqlite3
+from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -34,6 +35,7 @@ from admin_reason_history import parse_history_query, render_admin_reason_histor
 
 basic = HTTPBasic(auto_error=False, realm="SenseLoop Admin")
 template = Template(Path(__file__).with_name("admin_sensors.html").read_text(encoding="utf-8"))
+CAMPUS = Path(__file__).with_name("admin_campus.svg").read_text(encoding="utf-8")
 LEVEL_NAMES = {"LOW": "낮음", "MEDIUM": "중간", "HIGH": "높음", None: "미산출"}
 STATE_NAMES = {"NORMAL": "정상", "CAUTION": "주의", "INSPECTION_CANDIDATE": "점검 후보", "PENDING": "판정 보류"}
 DETAIL_PANELS = {
@@ -199,16 +201,26 @@ def render_detail(sensor, state, level, query, panel, contents):
         '<div class="sensor-heading">'
         f'<h2 id="sensor-detail-title">{sensor}</h2>'
         f'<span class="state {state.lower()}">{STATE_NAMES[state]}</span>'
-        f'<span class="need">재확인 {LEVEL_NAMES[level]}</span>'
+        f'<span class="need {(level or "UNKNOWN").lower()}">재확인 {LEVEL_NAMES[level]}</span>'
         f'<a href="{admin_link(query)}#sensor-list" class="close-detail">상세 닫기</a></div>'
         f'<nav class="detail-tabs" aria-label="센서 상세 항목">{"".join(links)}</nav>'
         f'<div class="panel-content">{contents}</div></section>'
     )
 
 
-def render_overview(status, direct_sync, ble_observed, last_completed, gap, reasons, missing):
+def render_findings(labels, empty_label):
+    """Labels have already been escaped when building the display values."""
+    if not labels:
+        return f'<p class="muted">{empty_label}</p>'
+    return '<ul class="findings">' + "".join(f"<li>{label}</li>" for label in labels) + "</ul>"
+
+
+def render_overview(status, direct_sync, ble_observed, last_completed, gap, findings, missing):
+    sync_note = direct_sync
+    if not status.latest_available and status.last_direct_at:
+        sync_note = f'<span class="warning">{direct_sync} · 이전 측정값 표시</span>'
     metrics = (
-        ("마지막 Direct 측정", display_time(status.last_direct_at), direct_sync),
+        ("마지막 Direct 측정", display_time(status.last_direct_at), sync_note),
         ("최근 적격 BLE 관측 (사건 A)", ble_observed, "현장 관측 시각"),
         ("마지막 미션 최종 완료 (사건 B)", last_completed, gap),
     )
@@ -216,21 +228,81 @@ def render_overview(status, direct_sync, ble_observed, last_completed, gap, reas
         f'<div><dt>{label}</dt><dd>{value}</dd><dd class="muted">{note}</dd></div>'
         for label, value, note in metrics
     )
-    summary = "".join(f"<li>{label}</li>" for label in reasons)
-    gaps = "".join(f"<li>{escape(label)}</li>" for label in missing)
     return (
         '<section class="detail overview"><h3>현재 판정</h3>'
-        f'<dl class="metrics">{cards}</dl>'
-        '<div class="overview-grid"><section><h4>활성 사유</h4>'
-        f'<ul class="findings">{summary}</ul></section>'
+        '<div class="overview-grid"><section class="active-findings"><h4>활성 사유</h4>'
+        f'{findings}</section>'
         '<section><h4>정보 부족</h4>'
-        + (f'<ul class="findings">{gaps}</ul>' if gaps else '<p class="muted">추가로 필요한 근거 없음</p>')
-        + '</section></div>'
+        f'{render_findings([escape(label) for label in missing], "추가로 필요한 근거 없음")}'
+        '</section></div>'
+        '<h3>최근 기록 <small>한국 시각 (KST)</small></h3>'
+        f'<dl class="metrics">{cards}</dl>'
         '<details class="disclosure"><summary>운영 및 분석 기준</summary><dl>'
         '<dt>운영 Gate</dt><dd>Backend 운영 정보 미연결 · 참여 가능 판단 아님</dd>'
         f'<dt>분석 규칙</dt><dd>{ANALYSIS_RULE_VERSION}</dd>'
         '</dl></details></section>'
     )
+
+
+def render_state_counts(rows):
+    counts = Counter(row.state for row in rows)
+    return "".join(
+        f'<li class="count {key.lower()}">{STATE_NAMES[key]} <strong>{counts[key]}대</strong></li>'
+        for key in ("INSPECTION_CANDIDATE", "CAUTION", "PENDING", "NORMAL")
+    )
+
+
+def render_pager(rows, selected, query):
+    if not selected:
+        return ""
+    ids = [row.sensor for row in rows]
+    if selected not in ids:
+        return '<p class="outside">선택한 센서는 현재 필터 결과에 없습니다. <a href="#sensor-list">목록 보기</a></p>'
+    index = ids.index(selected)
+
+    def step(target, label):
+        if not 0 <= target < len(ids):
+            return f'<span aria-disabled="true">{label}</span>'
+        url = admin_link(query, ids[target])
+        return f'<a href="{url}" aria-label="{label} {ids[target]}">{label}</a>'
+
+    return (
+        '<nav class="pager" aria-label="조회 순서로 센서 이동">'
+        f'{step(index - 1, "← 이전")}<b>{index + 1} / {len(ids)}</b>{step(index + 1, "다음 →")}</nav>'
+    )
+
+
+def render_applied(query):
+    fields = (
+        ("state", "상태", STATE_OPTIONS), ("need", "재확인", NEED_OPTIONS),
+        ("reason", "사유", REASON_OPTIONS), ("direct_sync", "Direct", DIRECT_SYNC_OPTIONS),
+        ("gap", "현장 공백", GAP_OPTIONS), ("sort", "정렬", SORT_OPTIONS),
+    )
+    links = []
+    for key, label, options in fields:
+        default = "sensor" if key == "sort" else "ALL"
+        if query[key] == default:
+            continue
+        name = escape(f"{label} · {options[query[key]]}")
+        url = admin_link({**query, key: default})
+        links.append(f'<a href="{url}#sensor-list" aria-label="{name} 해제">{name} ×</a>')
+    return "".join(links)
+
+
+def render_board(rows, query, selected):
+    """Keep each sensor in numeric order even when the table is sorted by urgency."""
+    tiles = []
+    for row in sort_rows(rows, "sensor"):
+        number = row.sensor.split()[-1]
+        label = f"{row.sensor} · {STATE_NAMES[row.state]} · 재확인 {LEVEL_NAMES[row.level]}"
+        current = ' aria-current="true"' if row.sensor == selected else ""
+        tiles.append(
+            f'<a class="tile {row.state.lower()}" href="{admin_link(query, row.sensor)}"'
+            f' aria-label="{label}" title="{label}"{current}>{number}</a>'
+        )
+    if not tiles:
+        return ""
+    return '<nav class="board" aria-label="번호순 센서 바로가기">' + "".join(tiles) + "</nav>"
 
 
 def render_field_summary(field, checkpoint_note, ble_observed, last_completed, gap):
@@ -393,7 +465,12 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 f"현장 BLE 체크포인트 {display_time(checkpoint_at)} KST · 이후 관측은 다음 갱신 때 반영"
                 if checkpoint_at is not None else "현장 BLE 체크포인트 생성 전 · 보존 원본 재생"
             )
+        navigation = dict(query, panel=active_panel)
+        if active_panel == "reasons" and rh_days:
+            navigation["rh_days"] = rh_days
+        sensor_query = navigation if selected else query
         listed: list[SensorListRow] = []
+        high_count = 0
         selected_detail = ""
         for sensor_id, status in direct.items():
             field = fields[sensor_id]
@@ -401,15 +478,13 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             quality_reasons = assessment.quality_reasons
             missing = [item.label for item in assessment.missing]
             state, level = assessment.state, assessment.need
+            if level == "HIGH":
+                high_count += 1
             labels = [display_reason(reason) for reason in (status.reason, field.ble_reason, field.ble_data_reason) if reason]
             labels += [escape(reason_label(scope, reason.code)) for scope, reason in quality_reasons]
-            if not labels:
-                labels.append(
-                    "현재 확인된 Research 활성 사유 없음" if field.ble_checkpoint_error else "확인된 활성 사유 없음"
-                )
-            if field.ble_checkpoint_error:
-                labels.append("현장 BLE 판정 보류")
-            reasons = " / ".join(labels)
+            empty_label = "현재 확인된 Research 활성 사유 없음" if field.ble_checkpoint_error else "확인된 활성 사유 없음"
+            findings = render_findings(labels, empty_label)
+            ble_note = '<small class="warning">현장 BLE 판정 보류</small>' if field.ble_checkpoint_error else ""
             ble_observed = ("판정 보류" if field.ble_checkpoint_error
                             else display_time(field.last_ble_observed_at))
             direct_sync = (
@@ -422,7 +497,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             if selected == sensor_id:
                 if active_panel == "overview":
                     panel_contents = render_overview(
-                        status, direct_sync, ble_observed, last_completed, gap_label, labels, missing
+                        status, direct_sync, ble_observed, last_completed, gap_label, findings, missing,
                     )
                 elif active_panel == "measurements":
                     panel_contents = (
@@ -443,26 +518,31 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 code for code in (status.reason, field.ble_reason, field.ble_data_reason,
                                   *(item.code for _, item in quality_reasons)) if code
             )
+            sync_class = "warning" if not status.latest_available and status.last_direct_at else "muted"
             row = SensorListRow(
                 sensor_id, state, level, active_reasons, status, field.field_gap_ms,
-                f'<tr><th scope="row"><a href="{admin_link(query, sensor_id)}">{sensor_id}</a></th>'
+                f'<tr><th scope="row"><a href="{admin_link(sensor_query, sensor_id)}">{sensor_id}</a></th>'
                 f'<td><span class="state {state.lower()}">{STATE_NAMES[state]}</span></td>'
-                f"<td>{LEVEL_NAMES[level]}</td><td>{reasons}</td>"
-                f"<td>{display_time(status.last_direct_at)}<small>{direct_sync}</small></td>"
-                f"<td>{ble_observed}</td>"
-                f"<td>{last_completed}<small>현장 공백: {gap_label}</small></td></tr>"
+                f"<td>{LEVEL_NAMES[level]}</td>"
+                f'<td><span class="compact-label" aria-hidden="true">활성 사유</span>{findings}{ble_note}</td>'
+                '<td><span class="compact-label" aria-hidden="true">마지막 Direct 측정</span>'
+                f'{display_time(status.last_direct_at)}<small class="{sync_class}">{direct_sync}</small></td>'
+                f'<td><span class="compact-label" aria-hidden="true">최근 적격 BLE 관측</span>{ble_observed}</td>'
+                '<td><span class="compact-label" aria-hidden="true">마지막 미션 최종 완료</span>'
+                f'{last_completed}<small>현장 공백: {gap_label}</small></td></tr>'
             )
 
             if matches_filters(row, **filters):
                 listed.append(row)
 
+        ordered = sort_rows(listed, sort)
         selection_controls = (
             f'<input type="hidden" name="sensor" value="{escape(selected, quote=True)}">'
             f'<input type="hidden" name="panel" value="{active_panel}">'
             + (f'<input type="hidden" name="rh_days" value="{rh_days}">' if rh_days else "")
             if selected else ""
         )
-        rows = "\n".join(row.html for row in sort_rows(listed, sort)) or '<tr><td class="empty" colspan="7">조건에 맞는 센서가 없습니다.</td></tr>'
+        rows = "\n".join(row.html for row in ordered) or '<tr><td class="empty" colspan="7">조건에 맞는 센서가 없습니다.</td></tr>'
         return HTMLResponse(
             template.substitute(
                 logout=(
@@ -470,6 +550,14 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                     f'<input type="hidden" name="csrfToken" value="{escape(_, quote=True)}"></form>'
                     if isinstance(_, str) else ""
                 ),
+                page_class="with-detail" if selected else "overview-page",
+                campus="" if selected else CAMPUS,
+                high_count=high_count,
+                board=render_board(listed, sensor_query, selected),
+                pager=render_pager(ordered, selected, navigation),
+                applied=render_applied(dict(navigation, sensor=selected) if selected else query),
+                state_counts=render_state_counts(listed),
+                checkpoint_class="warning" if checkpoint_error is not None else "muted",
                 evaluated_at=display_time(now), ble_checkpoint_note=escape(checkpoint_note), rows=rows,
                 need_options=options_html(NEED_OPTIONS, query["need"]),
                 state_options=options_html(STATE_OPTIONS, query["state"]),
@@ -478,7 +566,6 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 gap_options=options_html(GAP_OPTIONS, query["gap"]),
                 sort_options=options_html(SORT_OPTIONS, sort), selection_controls=selection_controls,
                 result_count=str(len(listed)), total_count=str(len(direct)), detail=selected_detail,
-                filters_open="" if selected else " open",
             ),
             headers={
                 "Cache-Control": "no-store",
