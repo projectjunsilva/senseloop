@@ -704,6 +704,32 @@ class SessionAndAdminApiTest(TestCase):
         changed = self.client.post(new_uri, headers=self.player, json=gps)
         self.assertEqual((409, "IDEMPOTENCY_CONFLICT"), (changed.status_code, changed.json()["error"]["code"]))
 
+    def test_idle_deadlines_visible_to_admin_without_player_refresh(self):
+        self.login()
+        pending = self.start()
+        path = "/admin/attempts/" + pending["sessionId"]
+        self.clock = datetime.fromisoformat(pending["gpsDeadlineAt"])
+        main.advance_due_attempts()
+        self.assertEqual("GPS_PENDING", self.client.get(path).json()["status"])
+        self.clock += timedelta(milliseconds=1)
+        main.advance_due_attempts()
+        detail = self.client.get(path).json()
+        self.assertEqual(("FAILED", "GPS_EXPIRED"), (detail["status"], detail["reasonCode"]))
+        self.assertEqual("FAILED", self.client.get(SENSOR_URL + "/verifications").json()["items"][0]["status"])
+
+        uri, _ = self.activate_general_sensor()
+        active = self.client.get(uri, headers=self.player).json()
+        path = "/admin/attempts/" + active["sessionId"]
+        self.clock = datetime.fromisoformat(active["activeDeadlineAt"]) + timedelta(milliseconds=1)
+        main.advance_due_attempts()
+        self.assertEqual("SUBMISSION_GRACE", self.client.get(path).json()["status"])
+        self.clock = datetime.fromisoformat(active["submissionDeadlineAt"]) + timedelta(milliseconds=1)
+        main.advance_due_attempts()
+        self.assertEqual("EXPIRED", self.client.get(path).json()["status"])
+        with closing(open_database()) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM mission_monsters").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM attempts WHERE status='SUBMISSION_GRACE'").fetchone())
+
     def test_gps_received_before_deadline_survives_expiry_and_new_start(self):
         self.check_gps_expiry_race(offset_ms=-1)
 
@@ -716,6 +742,7 @@ class SessionAndAdminApiTest(TestCase):
 
         def check_reserved():
             self.clock = deadline + timedelta(milliseconds=processing_delay_ms)
+            main.advance_due_attempts()
             view = self.client.get(uri, headers=self.player).json()
             self.assertEqual("GPS_PENDING", view["status"])
             start = self.client.post("/api/v1/attempts", headers=self.player, json={
@@ -895,6 +922,7 @@ class SessionAndAdminApiTest(TestCase):
 
         def check_reserved():
             self.clock = datetime.fromisoformat(deadline) + timedelta(milliseconds=1)
+            main.advance_due_attempts()
             response = self.client.get(uri, headers=self.player).json()
             self.assertEqual("SUBMISSION_GRACE", response["status"])
             self.assertEqual("RECEIVING" if durable else None, response["processingPhase"])
