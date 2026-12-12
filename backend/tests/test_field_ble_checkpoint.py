@@ -66,7 +66,7 @@ class FieldBleCheckpointTest(unittest.TestCase):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = at(minute)
-            return endpoint(sensor=sensor, need="ALL", _=None).body.decode()
+            return endpoint(sensor=sensor, panel="quality", need="ALL", _=None).body.decode()
 
     def test_bootstrap_matches_raw_replay_and_keeps_full_history(self):
         self.seed_error()

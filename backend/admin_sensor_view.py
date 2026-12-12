@@ -36,6 +36,15 @@ basic = HTTPBasic(auto_error=False, realm="SenseLoop Admin")
 template = Template(Path(__file__).with_name("admin_sensors.html").read_text(encoding="utf-8"))
 LEVEL_NAMES = {"LOW": "낮음", "MEDIUM": "중간", "HIGH": "높음", None: "미산출"}
 STATE_NAMES = {"NORMAL": "정상", "CAUTION": "주의", "INSPECTION_CANDIDATE": "점검 후보", "PENDING": "판정 보류"}
+DETAIL_PANELS = {
+    "overview": "개요",
+    "measurements": "측정값",
+    "quality": "품질 판정",
+    "reasons": "판정 이력",
+    "field": "현장 검증",
+}
+
+
 def threshold_label(seconds):
     if seconds % 3600 == 0:
         return f"{seconds // 3600}시간"
@@ -179,6 +188,77 @@ def options_html(options: dict[str, str], selected: str) -> str:
     )
 
 
+def render_detail(sensor, state, level, query, panel, contents):
+    links = []
+    for key, label in DETAIL_PANELS.items():
+        current = ' aria-current="page"' if key == panel else ""
+        url = admin_link({**query, "panel": key}, sensor)
+        links.append(f'<a href="{url}"{current}>{label}</a>')
+    return (
+        '<section class="sensor-detail" aria-labelledby="sensor-detail-title">'
+        '<div class="sensor-heading">'
+        f'<h2 id="sensor-detail-title">{sensor}</h2>'
+        f'<span class="state {state.lower()}">{STATE_NAMES[state]}</span>'
+        f'<span class="need">재확인 {LEVEL_NAMES[level]}</span>'
+        f'<a href="{admin_link(query)}#sensor-list" class="close-detail">상세 닫기</a></div>'
+        f'<nav class="detail-tabs" aria-label="센서 상세 항목">{"".join(links)}</nav>'
+        f'<div class="panel-content">{contents}</div></section>'
+    )
+
+
+def render_overview(status, direct_sync, ble_observed, last_completed, gap, reasons, missing):
+    metrics = (
+        ("마지막 Direct 측정", display_time(status.last_direct_at), direct_sync),
+        ("최근 적격 BLE 관측 (사건 A)", ble_observed, "현장 관측 시각"),
+        ("마지막 미션 최종 완료 (사건 B)", last_completed, gap),
+    )
+    cards = "".join(
+        f'<div><dt>{label}</dt><dd>{value}</dd><dd class="muted">{note}</dd></div>'
+        for label, value, note in metrics
+    )
+    summary = "".join(f"<li>{label}</li>" for label in reasons)
+    gaps = "".join(f"<li>{escape(label)}</li>" for label in missing)
+    return (
+        '<section class="detail overview"><h3>현재 판정</h3>'
+        f'<dl class="metrics">{cards}</dl>'
+        '<div class="overview-grid"><section><h4>활성 사유</h4>'
+        f'<ul class="findings">{summary}</ul></section>'
+        '<section><h4>정보 부족</h4>'
+        + (f'<ul class="findings">{gaps}</ul>' if gaps else '<p class="muted">추가로 필요한 근거 없음</p>')
+        + '</section></div>'
+        '<details class="disclosure"><summary>운영 및 분석 기준</summary><dl>'
+        '<dt>운영 Gate</dt><dd>Backend 운영 정보 미연결 · 참여 가능 판단 아님</dd>'
+        f'<dt>분석 규칙</dt><dd>{ANALYSIS_RULE_VERSION}</dd>'
+        '</dl></details></section>'
+    )
+
+
+def render_field_summary(field, checkpoint_note, ble_observed, last_completed, gap):
+    ble = field.ble_measurement
+    if field.ble_checkpoint_error:
+        measurement = "<dt>최근 BLE 측정 시각(시각 검증)</dt><dd>판정 보류 · 기존 근거 보존</dd>"
+    elif ble is None:
+        measurement = "<dt>최근 BLE 측정 시각(시각 검증)</dt><dd>미확인</dd>"
+    else:
+        age = f"{ble.age.total_seconds():.6f}".rstrip("0").rstrip(".")
+        measurement = (
+            f"<dt>최근 BLE 측정 시각(시각 검증) (KST)</dt><dd>{display_time(ble.measured_at)}</dd>"
+            f"<dt>해당 측정 관측 시각 (KST)</dt><dd>{display_time(ble.observed_at)}</dd>"
+            f"<dt>관측 당시 측정 경과</dt><dd>{age}초 · "
+            f"{'노후 · 새 측정 확보 필요' if ble.reason else '노후 기준 미충족'}</dd>"
+            f"<dt>현장 측정 근거</dt><dd>{escape(ble.session_id)} / {escape(ble.event_id)}"
+            f" · {escape(ble.packet_type)}</dd>"
+        )
+    return (
+        '<section class="detail"><h3>현장 관측과 미션 완료</h3><dl>'
+        f"<dt>최근 적격 BLE 관측 (사건 A)</dt><dd>{ble_observed}</dd>"
+        f"{measurement}"
+        f"<dt>마지막 미션 최종 완료 (사건 B)</dt><dd>{last_completed} · {gap}</dd>"
+        f"<dt>현장 BLE 분석 방식</dt><dd>{escape(checkpoint_note)}</dd>"
+        "</dl></section>"
+    )
+
+
 def recent_missions(db: sqlite3.Connection, sensor: str) -> str:
     if not has_table(db, "attempts"):
         return ""
@@ -234,7 +314,8 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
         direct_sync: Literal["ALL", "VALID", "EMPTY", "UNAVAILABLE", "NOT_CHECKED"] = "ALL",
         gap: Literal["ALL", "UNDER_48H", "AT_LEAST_48H", "NO_HISTORY"] = "ALL",
         sort: Literal["sensor", "need", "direct_oldest", "direct_newest", "gap_longest"] = "sensor",
-        rh_days: Literal["7", "30", "90", "ALL"] = "7",
+        panel: Literal["overview", "measurements", "quality", "reasons", "field"] | None = None,
+        rh_days: Literal["7", "30", "90", "ALL"] | None = None,
         rh_before_at: str | None = None,
         rh_before_id: int | None = None,
     ) -> HTMLResponse:
@@ -243,10 +324,12 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             raise HTTPException(404, "관리 대상 센서가 아닙니다.")
 
         try:
-            reason_cursor = parse_history_query(rh_days, rh_before_at, rh_before_id)
+            reason_cursor = parse_history_query(rh_days or "7", rh_before_at, rh_before_id)
         except ValueError:
             raise HTTPException(422, "이상 사유 이력 조회 조건을 확인해 주세요.") from None
 
+        # Accept history bookmarks that used the period/cursor before panels existed.
+        active_panel = panel or ("reasons" if rh_days is not None or reason_cursor else "overview")
         query = dict(need=need, state=state, reason=reason, direct_sync=direct_sync, gap=gap, sort=sort)
         filters = {key: value for key, value in query.items() if key != "sort"}
         try:
@@ -265,25 +348,36 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 direct, fields, quality = read_analysis_inputs(db, as_of=now, max_sync_lag=max_sync_lag)
             except AnalysisPolicyMismatch:
                 raise HTTPException(503, "분석 설정 버전과 DB가 일치하지 않습니다. 운영 설정을 확인해 주세요.") from None
-            quality_events = read_recent_quality_transitions(db, selected, as_of=now) if selected else ()
-            selected_ble = fields[selected].ble_quality if selected else None
-            if selected and fields[selected].ble_checkpoint_error:
-                quality_events = tuple(entry for entry in quality_events if entry[0].scope.mode != "ble")
-            if selected_ble is not None:
-                report = selected_ble.report
-                ble_events = tuple((event, report.rule_version) for event in reversed(report.transitions))
-                quality_events = tuple(sorted(
-                    (*quality_events, *ble_events), key=lambda entry: entry[0].at, reverse=True
-                )[:20])
-            missions = (recent_missions(db, selected) + render_field_mission_details(db, selected)
-                        if selected else "")
-            history = read_direct_measurement_history(db, selected, as_of=now) if selected else None
-            mobile_history = (
-                read_measurement_history(db, selected, mode="mobile", as_of=now) if selected else None
-            )
-            reason_history = render_admin_reason_history(
-                db, selected, as_of=now, days=rh_days, cursor=reason_cursor, query=query,
-            ) if selected else ""
+            panel_contents = ""
+            if selected and active_panel == "quality":
+                field = fields[selected]
+                events = read_recent_quality_transitions(db, selected, as_of=now)
+                if field.ble_checkpoint_error:
+                    events = tuple(entry for entry in events if entry[0].scope.mode != "ble")
+                if field.ble_quality is not None:
+                    report = field.ble_quality.report
+                    ble_events = tuple((event, report.rule_version) for event in reversed(report.transitions))
+                    events = tuple(sorted((*events, *ble_events), key=lambda entry: entry[0].at, reverse=True)[:20])
+                panel_contents = render_quality_detail(
+                    selected, quality, events,
+                    ble_references=field.ble_quality.references if field.ble_quality else None,
+                    ble_checkpoint_error=CHECKPOINT_ERRORS.get(
+                        field.ble_checkpoint_error, "체크포인트 확인 필요"
+                    ) if field.ble_checkpoint_error else None,
+                )
+            elif selected and active_panel == "measurements":
+                history = read_direct_measurement_history(db, selected, as_of=now)
+                mobile = read_measurement_history(db, selected, mode="mobile", as_of=now)
+                panel_contents = render_measurement_history(history, mobile)
+            elif selected and active_panel == "reasons":
+                panel_contents = render_admin_reason_history(
+                    db, selected, as_of=now, days=rh_days or "7", cursor=reason_cursor,
+                    query={**query, "panel": "reasons"},
+                )
+            elif selected and active_panel == "field":
+                panel_contents = recent_missions(db, selected) + render_field_mission_details(db, selected)
+                if not panel_contents:
+                    panel_contents = '<div class="detail muted">저장된 미션 이력이 없습니다.</div>'
 
         field_summary = next(iter(fields.values()))
         checkpoint_at = field_summary.ble_checkpoint_at
@@ -309,11 +403,13 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             state, level = assessment.state, assessment.need
             labels = [display_reason(reason) for reason in (status.reason, field.ble_reason, field.ble_data_reason) if reason]
             labels += [escape(reason_label(scope, reason.code)) for scope, reason in quality_reasons]
-            reasons = " / ".join(labels) or (
-                "현재 확인된 Research 활성 사유 없음" if field.ble_checkpoint_error else "확인된 활성 사유 없음"
-            )
+            if not labels:
+                labels.append(
+                    "현재 확인된 Research 활성 사유 없음" if field.ble_checkpoint_error else "확인된 활성 사유 없음"
+                )
             if field.ble_checkpoint_error:
-                reasons += " / 현장 BLE 판정 보류"
+                labels.append("현장 BLE 판정 보류")
+            reasons = " / ".join(labels)
             ble_observed = ("판정 보류" if field.ble_checkpoint_error
                             else display_time(field.last_ble_observed_at))
             direct_sync = (
@@ -324,42 +420,24 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             last_completed = display_time(field.last_completed_at, "미확인")
             gap_label = display_gap(field.field_gap_ms)
             if selected == sensor_id:
-                ble = field.ble_measurement
-                if field.ble_checkpoint_error:
-                    ble_detail = "<dt>최근 BLE 측정 시각(시각 검증)</dt><dd>판정 보류 · 기존 근거 보존</dd>"
-                elif ble is None:
-                    ble_detail = "<dt>최근 BLE 측정 시각(시각 검증)</dt><dd>미확인</dd>"
-                else:
-                    age = f"{ble.age.total_seconds():.6f}".rstrip("0").rstrip(".")
-                    ble_detail = (
-                        f"<dt>최근 BLE 측정 시각(시각 검증) (KST)</dt><dd>{display_time(ble.measured_at)}</dd>"
-                        f"<dt>해당 측정 관측 시각 (KST)</dt><dd>{display_time(ble.observed_at)}</dd>"
-                        f"<dt>관측 당시 측정 경과</dt><dd>{age}초 · "
-                        f"{'노후 · 새 측정 확보 필요' if ble.reason else '노후 기준 미충족'}</dd>"
-                        f"<dt>현장 측정 근거</dt><dd>{escape(ble.session_id)} / {escape(ble.event_id)}"
-                        f" · {escape(ble.packet_type)}</dd>"
+                if active_panel == "overview":
+                    panel_contents = render_overview(
+                        status, direct_sync, ble_observed, last_completed, gap_label, labels, missing
                     )
-                selected_detail = (
-                    f'<section class="detail" aria-labelledby="detail-title">'
-                    f'<h2 id="detail-title">{sensor_id} 판정 근거</h2><dl>'
-                    f"<dt>현재 센서 상태</dt><dd>{STATE_NAMES[state]}</dd>"
-                    f"<dt>현재 재확인 필요도</dt><dd>{LEVEL_NAMES[level]}</dd>"
-                    f"<dt>운영 Gate</dt><dd>Backend 운영 정보 미연결 · 참여 가능 판단 아님</dd>"
-                    f"<dt>활성 사유</dt><dd>{reasons}</dd>"
-                    f"<dt>정보 부족</dt><dd>{escape(', '.join(missing))}</dd>"
-                    f"<dt>마지막 Direct 수집 완료</dt><dd>{display_time(status.checked_at)}</dd>"
-                    f"<dt>최신 Direct 수집 실패</dt><dd>{display_time(status.failed_at, '기록 없음')}</dd>"
-                    f"<dt>현장 BLE 분석 방식</dt><dd>{escape(checkpoint_note)}</dd>"
-                    f"<dt>최근 적격 BLE 관측 (사건 A)</dt><dd>{ble_observed}</dd>"
-                    f"{ble_detail}"
-                    f"<dt>마지막 미션 최종 완료 (사건 B)</dt><dd>{last_completed} · {gap_label}</dd>"
-                    f"<dt>분석 규칙</dt><dd>{ANALYSIS_RULE_VERSION}</dd>"
-                    f"</dl></section>"
-                    + render_quality_detail(
-                        sensor_id, quality, quality_events,
-                        ble_references=field.ble_quality.references if field.ble_quality else None,
-                        ble_checkpoint_error=checkpoint_error_label if field.ble_checkpoint_error else None,
+                elif active_panel == "measurements":
+                    panel_contents = (
+                        '<section class="detail"><h3>Direct 수집 상태</h3><dl>'
+                        f'<dt>최근 조회 결과</dt><dd>{direct_sync}</dd>'
+                        f'<dt>마지막 Direct 수집 완료</dt><dd>{display_time(status.checked_at)}</dd>'
+                        f'<dt>최신 Direct 수집 실패</dt><dd>{display_time(status.failed_at, "기록 없음")}</dd>'
+                        '</dl></section>' + panel_contents
                     )
+                elif active_panel == "field":
+                    panel_contents = render_field_summary(
+                        field, checkpoint_note, ble_observed, last_completed, gap_label,
+                    ) + panel_contents
+                selected_detail = render_detail(
+                    sensor_id, state, level, query, active_panel, panel_contents,
                 )
             active_reasons = frozenset(
                 code for code in (status.reason, field.ble_reason, field.ble_data_reason,
@@ -380,7 +458,8 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
 
         selection_controls = (
             f'<input type="hidden" name="sensor" value="{escape(selected, quote=True)}">'
-            f'<a href="{admin_link(query)}">상세 닫기</a>'
+            f'<input type="hidden" name="panel" value="{active_panel}">'
+            + (f'<input type="hidden" name="rh_days" value="{rh_days}">' if rh_days else "")
             if selected else ""
         )
         rows = "\n".join(row.html for row in sort_rows(listed, sort)) or '<tr><td class="empty" colspan="7">조건에 맞는 센서가 없습니다.</td></tr>'
@@ -398,8 +477,8 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 direct_sync_options=options_html(DIRECT_SYNC_OPTIONS, query["direct_sync"]),
                 gap_options=options_html(GAP_OPTIONS, query["gap"]),
                 sort_options=options_html(SORT_OPTIONS, sort), selection_controls=selection_controls,
-                result_count=str(len(listed)), total_count=str(len(direct)), detail=selected_detail + reason_history, missions=missions,
-                history=render_measurement_history(history, mobile_history) if history else "",
+                result_count=str(len(listed)), total_count=str(len(direct)), detail=selected_detail,
+                filters_open="" if selected else " open",
             ),
             headers={
                 "Cache-Control": "no-store",
