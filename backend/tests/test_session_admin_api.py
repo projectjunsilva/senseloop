@@ -531,7 +531,7 @@ class SessionAndAdminApiTest(TestCase):
         page = self.client.get(path, headers={"Accept": "text/html"}).text
         self.assertIn("이미 지급한 보상은 유지됩니다", page)
         self.assertNotIn("<late>", page)
-        sensor = self.client.get("/admin/", params={"sensor": "sensor 02"}).text
+        sensor = self.client.get("/admin/", params={"sensor": "sensor 02", "panel": "field"}).text
         self.assertIn("GHOST 판정과 상충하는 관측 1건 · 기존 보상 유지", sensor)
         self.assertIn("서버 수신(KST)", sensor)
         self.assertIn("&lt;late&gt;", sensor)

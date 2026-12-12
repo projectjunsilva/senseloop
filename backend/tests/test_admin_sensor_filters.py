@@ -177,13 +177,37 @@ class AdminSensorFiltersTest(unittest.TestCase):
         params = parse_qs(urlsplit(unescape(link)).query)
         self.assertEqual({key: [value] for key, value in query.items()} | {"sensor": [sensor(2)]}, params)
         detail = self.page(sensor=sensor(1), **query)
-        self.assertIn("sensor 01 판정 근거", detail)
+        self.assertIn('id="sensor-detail-title">sensor 01', detail)
         self.assertEqual([sensor(2)], list(self.rows(detail)))
         self.assertIn('name="sensor" value="sensor 01"', detail)
         self.assertIn('<option value="UNAVAILABLE" selected>', detail)
-        close = re.search(r'<a href="([^"]+)">상세 닫기</a>', detail)[1]
+        close = re.search(r'<a href="([^"]+)" class="close-detail">상세 닫기</a>', detail)[1]
         self.assertEqual({key: [value] for key, value in query.items()},
                          parse_qs(urlsplit(unescape(close)).query))
+
+    def test_detail_tabs_keep_filter_and_render_only_requested_panel(self):
+        query = dict(state="CAUTION", sort="need")
+        overview = self.page(sensor=sensor(1), **query)
+        self.assertIn('aria-current="page">개요', overview)
+        targets = (("measurements", "측정값", "최근 24시간 측정 이력"),
+                   ("quality", "품질 판정", "측정 품질 판정 및 이력"),
+                   ("reasons", "판정 이력", "이상 사유별 판정 이력"),
+                   ("field", "현장 검증", "현장 관측과 미션 완료"))
+        for panel, label, heading in targets:
+            with self.subTest(panel=panel):
+                href = re.search(r'<a href="([^"]+)">' + label + '</a>', overview)[1]
+                params = {k: v[0] for k, v in parse_qs(urlsplit(unescape(href)).query).items()}
+                self.assertEqual(query | {"panel": panel, "sensor": sensor(1)},
+                                 {k: params[k] for k in (*query, "panel", "sensor")})
+                view = self.page(**params)
+                self.assertEqual(1, view.count(' aria-current="page"'))
+                self.assertIn(f'aria-current="page">{label}', view)
+                self.assertIn(heading, view)
+                self.assertIn(f'name="panel" value="{panel}"', view)
+                self.assertEqual(list(self.rows(overview)), list(self.rows(view)))
+                for other_panel, _, other_heading in targets:
+                    if other_panel != panel:
+                        self.assertNotIn(other_heading, view)
 
 
 if __name__ == "__main__":

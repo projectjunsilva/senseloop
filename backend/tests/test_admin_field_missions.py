@@ -203,7 +203,7 @@ class AdminFieldMissionsTest(unittest.TestCase):
         with patch("admin_sensor_view.datetime",wraps=datetime) as clock:
             clock.now.return_value=NOW+timedelta(minutes=2)
             summary=endpoint(_=None).body.decode()
-            html=endpoint(sensor=SENSOR,_=None).body.decode()
+            html=endpoint(sensor=SENSOR,panel="field",_=None).body.decode()
         self.assertIn("최근 미션 이력",html)
         self.assertIn("현장 검증 상세",html)
         self.assertIn("finished",html)

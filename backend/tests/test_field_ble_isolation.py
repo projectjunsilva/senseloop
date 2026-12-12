@@ -65,7 +65,7 @@ class FieldBleIsolationTest(unittest.TestCase):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = now
-            return endpoint(sensor=sensor, need="ALL", _=None)
+            return endpoint(sensor=sensor, panel="quality", need="ALL", _=None)
 
     def fake_history(self, request, timeout):
         query = parse_qs(urlsplit(request.full_url).query)

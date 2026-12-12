@@ -253,11 +253,11 @@ class FieldBleQualityDatabaseTest(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             return read_field_evidence(db, as_of=at(minute), sensors=(SENSOR,))[SENSOR]
 
-    def html(self, minute=100, need="ALL"):
+    def html(self, minute=100, need="ALL", panel="quality"):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = at(minute)
-            return endpoint(sensor=SENSOR, need=need, _=None).body.decode()
+            return endpoint(sensor=SENSOR, need=need, panel=panel, _=None).body.decode()
 
     def test_only_persisted_qualified_active_target_samples_and_as_of(self):
         self.store(event("one", 0, temp=-5000))
@@ -288,10 +288,11 @@ class FieldBleQualityDatabaseTest(unittest.TestCase):
         self.assertIn("센서 1대", html)
         self.assertIn("s1/raw-2", html)
         self.assertIn("센서 읽기 실패", html)
-        self.assertIn("Direct 품질 근거 부족", html)
-        self.assertIn("Mobile 품질 근거 부족", html)
+        overview = self.html(need="HIGH", panel="overview")
+        self.assertIn("Direct 품질 근거 부족", overview)
+        self.assertIn("Mobile 품질 근거 부족", overview)
         self.assertIn("완료 이력 없음", html)
-        self.assertNotIn("현장 BLE 품질 근거 부족", html)
+        self.assertNotIn("현장 BLE 품질 근거 부족", overview)
         self.assertEqual(before, self.path.read_bytes())
         for n in (3, 4, 5):
             self.store(event(f"recovered-{n}", n))
@@ -307,7 +308,7 @@ class FieldBleQualityDatabaseTest(unittest.TestCase):
         field = self.read()
         self.assertIsNone(field.ble_quality)
         self.assertEqual(NOW, field.last_ble_observed_at)
-        self.assertIn("현장 BLE 품질 근거 부족", self.html())
+        self.assertIn("현장 BLE 품질 근거 부족", self.html(panel="overview"))
 
     def test_stale_time_and_field_warning_are_separate(self):
         self.store(event("stale", -60, observed=0, temp=-5000))
