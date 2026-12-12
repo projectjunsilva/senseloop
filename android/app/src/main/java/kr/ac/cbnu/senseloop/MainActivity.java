@@ -1,6 +1,7 @@
 package kr.ac.cbnu.senseloop;
 
 import android.animation.AnimatorSet;
+import android.animation.ValueAnimator;
 import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -89,6 +90,12 @@ public class MainActivity extends Activity {
     private String lastReasonCode = null;
     private String pendingStartRequestId = null;
     private String rewardAnimatedSessionId = null;
+    private boolean sawTaming;
+    private String tamingSessionId;
+    private boolean presentationVisible;
+    private AnimatorSet tamingAnimation;
+    private AnimatorSet escapeAnimation;
+    private AnimatorSet impactAnimation;
     private UiIntegrationContract.Surface overlaySurface = null;
     private UiIntegrationContract integrations;
     private CoreUiAdapter coreAdapter;
@@ -134,6 +141,8 @@ public class MainActivity extends Activity {
             if (activeSessionId == null || !activeSessionId.equals(viewState.sessionId)) {
                 committedReward = null; // Never reuse last session's reward in a new session.
                 resetMiningDisplay();
+                sawTaming = sawTaming && viewState.sessionId != null
+                        && viewState.sessionId.equals(tamingSessionId);
             }
             activeSessionId = viewState.sessionId;
             lastReasonCode = viewState.reasonCode;
@@ -183,6 +192,7 @@ public class MainActivity extends Activity {
         if (summary == null) return;
         runOnUiThread(() -> {
             liveGame = summary;
+            bindGameHud();
             gameLoadFailed = false;
             if (screen == Screen.MISSIONS) bindMissions();
             if (screen == Screen.DETAIL) bindDetail();
@@ -230,6 +240,7 @@ public class MainActivity extends Activity {
         if (summary == null) return;
         runOnUiThread(() -> {
             liveWallet = summary;
+            bindGameHud();
             settlementPending = false;
             if (screen == Screen.SHOP) bindShop();
         });
@@ -248,6 +259,7 @@ public class MainActivity extends Activity {
         if (snapshot == null) return;
         runOnUiThread(() -> {
             liveCollection = snapshot;
+            bindGameHud();
             hideSurfaceState(UiIntegrationContract.Surface.COLLECTION);
             if (screen == Screen.COLLECTION && !inventoryTab) populateCollection();
         });
@@ -257,6 +269,7 @@ public class MainActivity extends Activity {
         if (snapshot == null) return;
         runOnUiThread(() -> {
             liveInventory = snapshot;
+            bindGameHud();
             hideSurfaceState(UiIntegrationContract.Surface.INVENTORY);
             if (screen == Screen.COLLECTION && inventoryTab) populateCollection();
         });
@@ -396,6 +409,10 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            tamingSessionId = savedInstanceState.getString("presentationSession");
+            sawTaming = savedInstanceState.getBoolean("sawTaming");
+        }
         setContentView(R.layout.activity_main);
         host = findViewById(R.id.contentHost);
         bottomBar = findViewById(R.id.bottomBar);
@@ -424,7 +441,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putString("presentationSession", tamingSessionId);
+        out.putBoolean("sawTaming", sawTaming);
+        super.onSaveInstanceState(out);
+    }
+
+    @Override protected void onStop() {
+        presentationVisible = false;
+        stopPresentationAnimations();
+        super.onStop();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        presentationVisible = true;
+        if (screen == Screen.VERIFY) updateVerify();
+    }
+
     @Override protected void onDestroy() {
+        stopPresentationAnimations();
         CoreIntegration.uninstall(coreAdapter);
         super.onDestroy();
     }
@@ -450,6 +486,7 @@ public class MainActivity extends Activity {
     }
 
     private void show(Screen next) {
+        stopPresentationAnimations();
         screen = next;
         hideSurfaceState(null);
         final int layout;
@@ -473,6 +510,7 @@ public class MainActivity extends Activity {
                 (next == Screen.VERIFY && stage == UiSessionPolicy.Stage.HP_ZERO_VERIFYING);
         bottomBar.setVisibility(missionForeground || next == Screen.DEVELOPER ? View.GONE : View.VISIBLE);
         updateBottomNavigation(next);
+        bindGameHud();
         switch (next) {
             case MISSIONS: bindMissions(); break;
             case DETAIL: bindDetail(); break;
@@ -487,8 +525,38 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Presentation of already received server data; does not fetch or award anything. */
+    private void bindGameHud() {
+        TextView coins = findViewById(R.id.txtHudCoins);
+        if (coins == null) return;
+        coins.setText(liveWallet != null ? formatCoins(liveWallet.balanceUnits) + " 코인"
+                : liveGame != null ? formatCoins(liveGame.balanceUnits) + " 코인"
+                : integrations == null ? "미리보기 · 코인 —" : "코인 확인 중…");
+        android.widget.ProgressBar collection = findViewById(R.id.progressHudCollection);
+        if (liveCollection != null && !liveCollection.slots.isEmpty()) {
+            int discovered = 0;
+            for (UiIntegrationContract.CollectionSlot slot : liveCollection.slots) {
+                if (slot.discovered) discovered++;
+            }
+            setText(R.id.txtHudCollection, "도감  " + discovered + " / " + liveCollection.slots.size());
+            collection.setMax(liveCollection.slots.size());
+            collection.setProgress(discovered);
+            collection.setVisibility(View.VISIBLE);
+        } else {
+            setText(R.id.txtHudCollection, "도감  —");
+            collection.setVisibility(View.INVISIBLE);
+        }
+        android.widget.ProgressBar inventory = findViewById(R.id.progressHudInventory);
+        int owned = liveInventory != null ? liveInventory.instances.size() : liveGame != null ? liveGame.ownedCount : -1;
+        int capacity = liveInventory != null ? liveInventory.capacity : 20;
+        setText(R.id.txtHudInventory, owned >= 0 ? "보관함  " + owned + " / " + capacity : "보관함  —");
+        inventory.setVisibility(owned >= 0 && capacity > 0 ? View.VISIBLE : View.INVISIBLE);
+        inventory.setMax(Math.max(1, capacity));
+        inventory.setProgress(Math.max(0, owned));
+    }
+
     private void bindMissions() {
-        visibility(R.id.txtWalletSummary, liveGame != null);
+        visibility(R.id.txtWalletSummary, false);
         if (liveGame != null) {
             setText(R.id.txtWalletSummary, formatCoins(liveGame.balanceUnits)
                     + " 코인 · 몬스터 " + liveGame.ownedCount + "마리");
@@ -618,6 +686,7 @@ public class MainActivity extends Activity {
 
     private void startExploration() {
         if (integrations == null) {
+            sawTaming = false;
             resetMiningDisplay();
             knownNotStored = true;
             previewReward = null;
@@ -707,7 +776,7 @@ public class MainActivity extends Activity {
     private void updateMining() {
         boolean loading = integrations != null && !hasCoreMiningState;
         setText(R.id.txtMiningGuidance, loading ? "채굴을 준비하고 있어요."
-                : !gpsQualityOk ? "알이 있던 곳으로 돌아가 주세요."
+                : !gpsQualityOk ? "위치를 확인하고 있어요. 알 근처에 잠시 머물러 주세요."
                 : integrations == null ? "곡괭이로 알을 두드려 보세요."
                 : "알이 깨어날 때까지 이곳에 머물러 주세요.");
         ProgressBar progress = findViewById(R.id.progressHp);
@@ -735,26 +804,27 @@ public class MainActivity extends Activity {
         click(R.id.btnCancelVerify, this::requestCancel);
         click(R.id.btnVerifyMissions, () -> show(Screen.MISSIONS));
         updateVerify();
-        if (stage == UiSessionPolicy.Stage.HP_ZERO_VERIFYING) {
-            View egg = findViewById(R.id.imgWaitingEgg);
-            ObjectAnimator sway = ObjectAnimator.ofFloat(egg, View.ROTATION, 0f, -4f, 4f, 0f);
-            sway.setDuration(1100L);
-            sway.start();
-        }
     }
 
     private void updateVerify() {
         boolean lookup = UiSessionPolicy.needsLookupScreen(stage, liveFieldSession);
         boolean stay = stage == UiSessionPolicy.Stage.HP_ZERO_VERIFYING;
         boolean submitting = stage == UiSessionPolicy.Stage.EVIDENCE_SUBMITTING;
+        if (stay) {
+            sawTaming = true;
+            tamingSessionId = activeSessionId;
+        }
+        bottomBar.setVisibility(stay ? View.GONE : View.VISIBLE);
         visibility(R.id.waitingEggPanel, !submitting);
         visibility(R.id.progressSubmitting, submitting);
         ImageView egg = findViewById(R.id.imgWaitingEgg);
-        egg.setImageResource(lookup ? R.drawable.egg_0 : R.drawable.egg_3);
-        egg.setContentDescription(lookup ? "알" : "금이 간 알");
+        egg.setImageResource(stay ? R.drawable.monster_mystery : lookup ? R.drawable.egg_0 : R.drawable.egg_3);
+        egg.setContentDescription(stay ? "아직 정체를 알 수 없는 몬스터" : lookup ? "알" : "금이 간 알");
+        if (stay) startTamingAnimation(egg);
+        else stopTamingAnimation();
         setText(R.id.txtVerifyHeading, lookup ? UiSessionPolicy.lookupHeading() : UiSessionPolicy.heading(stage));
         setText(R.id.txtVerifyGuidance, lookup ? UiSessionPolicy.lookupGuidance()
-                : stay && integrations == null ? "알이 조금씩 움직여요. 탐험에서는 이 자리에 잠시 더 머물러 주세요."
+                : stay && integrations == null ? "몬스터가 경계를 풀고 있어요. 이 자리에 조금 더 머물러 주세요."
                 : UiSessionPolicy.guidance(stage));
         visibility(R.id.btnRefresh, integrations != null && activeSessionId != null && !stay && !submitting);
         visibility(R.id.btnSubmitProof, integrations != null &&
@@ -913,6 +983,7 @@ public class MainActivity extends Activity {
         else if (next == UiSessionPolicy.Stage.GPS_PENDING || next == UiSessionPolicy.Stage.ACTIVE) {
             if (selectedPlace == null) selectedPlace = "도서관 뒤편";
             resetMiningDisplay();
+            sawTaming = false;
             show(next == UiSessionPolicy.Stage.GPS_PENDING ? Screen.GPS : Screen.MINING);
         } else show(Screen.VERIFY);
     }
@@ -1160,6 +1231,7 @@ public class MainActivity extends Activity {
                 + formatCoins(liveWallet.estimatedPendingUnits) + "개");
         setText(R.id.txtShopPickaxe, preview ? "곡괭이 Lv.2" : livePickaxe == null
                 ? "곡괭이 불러오는 중" : "곡괭이 Lv." + livePickaxe.level);
+        setText(R.id.txtShopEffect, "기본 채굴 속도 (DPS)\nLv.1  1.0 → Lv.2  1.2 → Lv.3  1.4\n강화하면 알을 더 빠르게 깨뜨릴 수 있어요.");
         setText(R.id.txtShopNext, preview ? "다음 강화 비용 12,000 코인" : livePickaxe == null
                 ? "강화 비용 확인 중" : livePickaxe.nextUpgradeCostUnits == null ? "최고 단계예요."
                 : "다음 강화 비용 " + formatCoins(livePickaxe.nextUpgradeCostUnits) + " 코인");
@@ -1186,7 +1258,20 @@ public class MainActivity extends Activity {
     }
 
     private void bindEnded() {
-        setText(R.id.txtEndedHeading, UiSessionPolicy.heading(stage));
+        boolean escaped = UiSessionPolicy.shouldShowEscape(stage, sawTaming);
+        setText(R.id.txtEndedHeading, escaped ? "몬스터가 달아났어요" : UiSessionPolicy.heading(stage));
+        ImageView image = findViewById(R.id.imgEndedMonster);
+        if (escaped && image.getTag() == null) {
+            image.setTag("escaped");
+            image.setImageResource(R.drawable.monster_mystery);
+            escapeAnimation = new AnimatorSet();
+            escapeAnimation.playTogether(
+                    ObjectAnimator.ofFloat(image, View.TRANSLATION_X, 0f, dp(120)),
+                    ObjectAnimator.ofFloat(image, View.TRANSLATION_Y, 0f, -dp(12), 0f, -dp(20)),
+                    ObjectAnimator.ofFloat(image, View.ALPHA, 1f, 1f, 0f));
+            escapeAnimation.setDuration(1000L);
+            escapeAnimation.start();
+        }
         setText(R.id.txtEndedGuidance, UiSessionPolicy.endedGuidance(stage, lastReasonCode));
         visibility(R.id.btnEndedRefresh, integrations != null && activeSessionId != null);
         click(R.id.btnEndedRefresh, this::refreshExploration);
@@ -1281,16 +1366,75 @@ public class MainActivity extends Activity {
                 R.color.primary : R.color.soft));
         if (shop != null) shop.setTextColor(getColor(selected == Screen.SHOP ?
                 R.color.primary : R.color.soft));
+        styleNavigationTab(missions, selected == Screen.MISSIONS || selected == Screen.DETAIL);
+        styleNavigationTab(collection, selected == Screen.COLLECTION);
+        styleNavigationTab(shop, selected == Screen.SHOP);
+    }
+
+    private void styleNavigationTab(Button button, boolean selected) {
+        if (button == null) return;
+        button.setSelected(selected);
+        button.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL), selected
+                ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+    }
+
+    /** Core has already qualified and throttled this cue. No HP or GPS decision here. */
+    public void applyCoreStrikeCue() {
+        runOnUiThread(() -> {
+            if (presentationVisible && screen == Screen.MINING && stage == UiSessionPolicy.Stage.ACTIVE) animateEggImpact();
+        });
+    }
+
+    private void startTamingAnimation(View image) {
+        if (!presentationVisible || tamingAnimation != null) return;
+        ObjectAnimator bob = ObjectAnimator.ofFloat(image, View.TRANSLATION_Y, 0f, -dp(12), 0f);
+        ObjectAnimator sway = ObjectAnimator.ofFloat(image, View.ROTATION, -4f, 4f, -4f);
+        bob.setRepeatCount(ValueAnimator.INFINITE);
+        sway.setRepeatCount(ValueAnimator.INFINITE);
+        tamingAnimation = new AnimatorSet();
+        tamingAnimation.playTogether(bob, sway);
+        tamingAnimation.setDuration(1400L);
+        tamingAnimation.start();
+    }
+
+    private void stopTamingAnimation() {
+        if (tamingAnimation != null) tamingAnimation.cancel();
+        tamingAnimation = null;
+        View image = findViewById(R.id.imgWaitingEgg);
+        if (image != null) {
+            image.setTranslationY(0f);
+            image.setRotation(0f);
+        }
+    }
+
+    private void stopPresentationAnimations() {
+        stopTamingAnimation();
+        if (escapeAnimation != null) escapeAnimation.end();
+        escapeAnimation = null;
+        if (impactAnimation != null) impactAnimation.cancel();
+        impactAnimation = null;
+        View egg = findViewById(R.id.imgEgg);
+        if (egg != null) {
+            egg.setTranslationX(0f);
+            egg.setScaleX(1f);
+            egg.setScaleY(1f);
+        }
+        View pickaxe = findViewById(R.id.imgMiningPickaxe);
+        if (pickaxe != null) pickaxe.setRotation(0f);
     }
 
     private void animateEggImpact() {
         ImageView egg = findViewById(R.id.imgEgg);
         if (egg == null) return;
+        if (impactAnimation != null) impactAnimation.cancel();
         ObjectAnimator left = ObjectAnimator.ofFloat(egg, View.TRANSLATION_X, 0f, -dp(8), dp(8), 0f);
         ObjectAnimator scaleX = ObjectAnimator.ofFloat(egg, View.SCALE_X, 1f, .94f, 1f);
         ObjectAnimator scaleY = ObjectAnimator.ofFloat(egg, View.SCALE_Y, 1f, .94f, 1f);
         AnimatorSet set = new AnimatorSet();
-        set.playTogether(left, scaleX, scaleY);
+        impactAnimation = set;
+        View pickaxe = findViewById(R.id.imgMiningPickaxe);
+        set.playTogether(left, scaleX, scaleY,
+                ObjectAnimator.ofFloat(pickaxe, View.ROTATION, 0f, -35f, 12f, 0f));
         set.setDuration(260L);
         set.start();
     }
