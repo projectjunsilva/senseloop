@@ -438,7 +438,7 @@ ACTIVE_MS = 300_000
 GRACE_MS = 600_000
 FIX_AGE_MS = 30_000
 # Only the optional handset wall clock can lead by this much, never the monotonic fix.
-GPS_SAMPLE_MAX_LEAD = timedelta(milliseconds=500)
+GPS_SAMPLE_MAX_LEAD = timedelta(milliseconds=1500)
 
 
 COLLECTION_SUCCESS_UNITS = 5_000_000
