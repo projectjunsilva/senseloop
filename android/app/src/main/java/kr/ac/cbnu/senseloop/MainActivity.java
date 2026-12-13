@@ -924,7 +924,7 @@ public class MainActivity extends Activity {
         if (pickaxe != null) pickaxe.setImageResource(pickaxeDrawable(miningPickaxeLevel));
         setText(R.id.txtMiningPower, "곡괭이 Lv." + miningPickaxeLevel + " · 초당 "
                 + pickaxeDps(miningPickaxeLevel) + "씩 깨져요");
-        setText(R.id.txtMiningLocation, gpsQualityOk ? "위치 범위 안" : "위치를 확인하고 있어요");
+        setText(R.id.txtMiningLocation, !loading && gpsQualityOk ? "위치 범위 안" : "위치를 확인하고 있어요");
         boolean preview = integrations == null;
         boolean[] done = {
                 !loading && (preview || targetObserved),
@@ -1055,7 +1055,7 @@ public class MainActivity extends Activity {
         setText(R.id.txtRewardMonster, name);
         visibility(R.id.rewardRibbon, reward.newDiscovery);
         bindGradeStars(findViewById(R.id.rewardStars), reward.grade, 26);
-        setText(R.id.txtRewardGrade, gradeLabel(reward.grade));
+        setText(R.id.txtRewardGrade, gradeLabel(reward.grade) + " · " + GamePresentation.elementLabel(reward.element));
         visibility(R.id.rewardGrade, reward.grade != null);
         setText(R.id.txtRewardFieldGap, "+" + formatCoins(reward.fieldGapBonusUnits));
         visibility(R.id.rewardCollectionRow, reward.collectionBonusUnits > 0);
@@ -1230,7 +1230,7 @@ public class MainActivity extends Activity {
         visibility(R.id.txtInventoryNote, inventoryTab);
         if (inventoryTab) {
             setText(R.id.txtInventoryNote, "최대 " + capacity + "마리까지 보관할 수 있어요."
-                    + (reservedCount > 0 ? " 탐험 중인 " + reservedCount + "마리는 끝난 뒤 보낼 수 있어요." : "")
+                    + (reservedCount > 0 ? " 진행 중인 탐험에 보관함 자리 " + reservedCount + "개가 예약되어 있어요." : "")
                     + " 몬스터를 누르면 보내 줄 수 있어요.");
         }
         if (ownedCount >= 0) setText(R.id.btnInventoryTab, "보관함 " + ownedCount);
@@ -1437,7 +1437,7 @@ public class MainActivity extends Activity {
                 .title("몬스터 도감")
                 .art(artworkDrawable(slot.artworkKey, true, false), gradeTile(slot.grade), true, slot.displayName)
                 .name(slot.displayName)
-                .grade(gradeStars(slot.grade), gradeLabel(slot.grade))
+                .grade(gradeStars(slot.grade), gradeLabel(slot.grade) + " · " + GamePresentation.elementLabel(slot.element))
                 .info("현재 보유", slot.ownedCount + "마리")
                 .message("시간당 " + productionPerHour(slot.productionRateUnitsPerMs) + " 코인을 만들어요.")
                 .note("발견 기록은 보유량이 0이어도 남아요.")
@@ -1451,7 +1451,8 @@ public class MainActivity extends Activity {
                 .art(artworkDrawable(instance.artworkKey, true, false), gradeTile(instance.grade), true,
                         instance.displayName)
                 .name(instance.displayName)
-                .grade(gradeStars(instance.grade), gradeLabel(instance.grade))
+                .grade(gradeStars(instance.grade), gradeLabel(instance.grade) + " · "
+                        + GamePresentation.elementLabel(instance.element))
                 .info("시간당 코인", productionPerHour(instance.productionRateUnitsPerMs))
                 .note(instance.reserved ? "이 몬스터는 탐험이 끝나면 보낼 수 있어요." : null)
                 .button("닫기", WoodDialog.Tone.CREAM, null);
