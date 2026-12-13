@@ -121,6 +121,29 @@ final class WoodDialog {
         return this;
     }
 
+    /** Use a scrollable stack for a list of locations at the same map point. */
+    WoodDialog choice(String label, Runnable select) {
+        LinearLayout buttons = root.findViewById(R.id.dialogButtons);
+        buttons.setOrientation(LinearLayout.VERTICAL);
+        OutlineButton choice = new OutlineButton(activity, R.style.WoodButton_CreamSmall);
+        choice.setText(label);
+        choice.setMinHeight(dp(52));
+        choice.setOnClickListener(v -> {
+            dialog.dismiss();
+            select.run();
+        });
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (buttonCount > 0) params.topMargin = dp(6);
+        buttons.addView(choice, params);
+        buttonCount++;
+        return this;
+    }
+
+    void dismiss() {
+        dialog.dismiss();
+    }
+
     WoodDialog onDismiss(Runnable action) {
         dialog.setOnDismissListener(ignored -> action.run());
         return this;

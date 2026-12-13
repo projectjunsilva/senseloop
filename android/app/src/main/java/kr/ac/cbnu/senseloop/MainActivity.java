@@ -78,6 +78,7 @@ public class MainActivity extends Activity {
     private UiIntegrationContract.CollectionSnapshot liveCollection;
     private UiIntegrationContract.InventorySnapshot liveInventory;
     private ExplorationTab explorationTab = ExplorationTab.RECOMMENDED;
+    private boolean detailFromManual;
     private CampusMapPanel campusMap;
     private boolean activityResumed;
     private boolean inventoryTab = false;
@@ -226,7 +227,7 @@ public class MainActivity extends Activity {
                 recommendedLoadFailed = false;
             }
             if (screen == Screen.MISSIONS) renderMissionList();
-            if (screen == Screen.DETAIL && (explorationTab == ExplorationTab.MANUAL) == manual && selectedSensor != null) {
+            if (screen == Screen.DETAIL && detailFromManual == manual && selectedSensor != null) {
                 liveSelectedMission = null;
                 for (UiIntegrationContract.MissionItem mission : missions) {
                     if (selectedSensor.equals(mission.sensorId)) {
@@ -708,12 +709,16 @@ public class MainActivity extends Activity {
         visibility(R.id.explorationMapPanel, showMap);
         if (showMap) {
             hideSurfaceState(UiIntegrationContract.Surface.MISSIONS);
-            if (campusMap == null) campusMap = new CampusMapPanel(this, findViewById(R.id.explorationMapPanel));
-            if (presentationVisible) campusMap.start();
-            if (activityResumed) campusMap.resume();
+            if (campusMap == null) {
+                campusMap = new CampusMapPanel(this, findViewById(R.id.explorationMapPanel),
+                        this::openMapMission, () -> selectMissionTab(ExplorationTab.MAP));
+            }
             List<UiIntegrationContract.MissionItem> recommended = integrations == null ? Collections.emptyList() : liveRecommended;
             List<UiIntegrationContract.MissionItem> manual = integrations == null ? Collections.emptyList() : liveManual;
-            campusMap.setMissions(recommended, manual, recommendedLoadFailed || manualLoadFailed);
+            campusMap.setMissions(recommended, manual, recommendedLoadFailed || manualLoadFailed,
+                    mapBlockReason());
+            if (presentationVisible) campusMap.start();
+            if (activityResumed) campusMap.resume();
             return;
         }
         if (campusMap != null) campusMap.stop();
@@ -752,7 +757,34 @@ public class MainActivity extends Activity {
     }
 
     private boolean explorationLoadFailed() {
-        return gameLoadFailed || (explorationTab == ExplorationTab.MANUAL ? manualLoadFailed : recommendedLoadFailed);
+        boolean manual = screen == Screen.DETAIL ? detailFromManual : explorationTab == ExplorationTab.MANUAL;
+        return gameLoadFailed || (manual ? manualLoadFailed : recommendedLoadFailed);
+    }
+
+    private String mapBlockReason() {
+        if (integrations == null) return "";
+        if (gameLoadFailed) return "게임 정보를 불러오지 못했어요. 지도 탭을 다시 눌러 주세요.";
+        if (liveGame == null || pendingStartRequestId != null) return "탐험 가능 여부를 확인하고 있어요.";
+        if (liveGame.activeSessionId != null) return "진행 중인 탐험을 먼저 확인해 주세요.";
+        if (inventoryFull()) return "보관함이 가득 찼어요. 빈자리를 만들어 주세요.";
+        return "";
+    }
+
+    private void openMapMission(UiIntegrationContract.MissionItem item) {
+        if (screen != Screen.MISSIONS || explorationTab != ExplorationTab.MAP
+                || !mapBlockReason().isEmpty() || !UiMissionPolicy.canSelect(item)) return;
+        boolean manual = "MANUAL_ONLY".equals(item.participationMode);
+        List<UiIntegrationContract.MissionItem> current = manual ? liveManual : liveRecommended;
+        if (current == null || !current.contains(item)) return;
+        openMission(item, placeName(item.locationName), manual);
+    }
+
+    private void openMission(UiIntegrationContract.MissionItem item, String place, boolean manual) {
+        detailFromManual = manual;
+        liveSelectedMission = item;
+        selectedSensor = item == null ? null : item.sensorId;
+        selectedPlace = place;
+        show(Screen.DETAIL);
     }
 
     private void addExploration(LinearLayout list, String place, String hint,
@@ -776,12 +808,7 @@ public class MainActivity extends Activity {
         } else if (item != null) {
             open.setEnabled(UiMissionPolicy.canSelect(item) && !inventoryFull());
         }
-        open.setOnClickListener(v -> {
-            liveSelectedMission = item;
-            selectedSensor = item == null ? null : item.sensorId;
-            selectedPlace = place;
-            show(Screen.DETAIL);
-        });
+        open.setOnClickListener(v -> openMission(item, place, explorationTab == ExplorationTab.MANUAL));
         list.addView(card);
     }
 
@@ -800,12 +827,12 @@ public class MainActivity extends Activity {
         });
     }
 
-    private String placeName(String value) {
+    static String placeName(String value) {
         if (value == null || value.trim().isEmpty()) return "탐험 장소";
         return value.replace("도서관 뒷편", "도서관 뒤편");
     }
 
-    private String missionAvailability(UiIntegrationContract.MissionItem item) {
+    static String missionAvailability(UiIntegrationContract.MissionItem item) {
         if (item.cooldownRemainingMs > 0) {
             long minutes = (item.cooldownRemainingMs + 59_999) / 60_000;
             return "약 " + minutes + "분 후에 다시 탐험할 수 있어요.";

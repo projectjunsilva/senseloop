@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -17,6 +18,7 @@ import android.location.LocationManager;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.view.View;
 import android.widget.Button;
 import android.widget.FrameLayout;
@@ -45,6 +47,7 @@ import org.maplibre.geojson.FeatureCollection;
 import org.maplibre.geojson.Point;
 
 import static org.maplibre.android.style.expressions.Expression.get;
+import static org.maplibre.android.style.expressions.Expression.has;
 import static org.maplibre.android.style.layers.Property.ICON_ANCHOR_LEFT;
 import static org.maplibre.android.style.layers.PropertyFactory.circleColor;
 import static org.maplibre.android.style.layers.PropertyFactory.circleRadius;
@@ -62,9 +65,15 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Consumer;
+
+import kr.ac.cbnu.senseloop.UiIntegrationContract.MissionItem;
 
 /** Owns the map and foreground location subscription while the exploration map tab is visible. */
 final class CampusMapPanel {
@@ -79,12 +88,24 @@ final class CampusMapPanel {
 
     private final Activity activity;
     private final TextView sensorText;
+    private final TextView availability;
+    private final Button openMission;
+    private final Consumer<MissionItem> open;
+    private final Runnable refresh;
+    private final Bitmap egg;
+    private final Set<String> icons = new HashSet<>();
+    private final Map<String, List<MissionItem>> groups = new LinkedHashMap<>();
+    private final Map<MissionItem, Long> receivedAt = new LinkedHashMap<>();
+    private final Runnable countdown = this::updateCooldowns;
+    private String blockReason = "";
+    private double renderedZoom = Double.NaN;
+    private WoodDialog chooser;
     private final TextView status;
     private final Button fit;
     private final Button locate;
     private final Button zoomIn;
     private final Button zoomOut;
-    private final Map<String, UiIntegrationContract.MissionItem> sensors = new LinkedHashMap<>();
+    private final Map<String, MissionItem> sensors = new LinkedHashMap<>();
     private MapView mapView;
     private MapLibreMap map;
     private LatLngBounds campus;
@@ -102,7 +123,16 @@ final class CampusMapPanel {
     private boolean resumed;
     private boolean centerOnLocation;
 
-    CampusMapPanel(Activity activity, View panel) {
+    CampusMapPanel(Activity activity, View panel, Consumer<MissionItem> open, Runnable refresh) {
+        this.open = open;
+        this.refresh = refresh;
+        egg = BitmapFactory.decodeResource(activity.getResources(), R.drawable.egg_0);
+        availability = panel.findViewById(R.id.txtCampusAvailability);
+        openMission = panel.findViewById(R.id.btnCampusMission);
+        openMission.setOnClickListener(v -> {
+            MissionItem item = sensors.get(selectedSensor);
+            if (canExplore(item)) open.accept(item);
+        });
         this.activity = activity;
         sensorText = panel.findViewById(R.id.txtCampusSensor);
         status = panel.findViewById(R.id.txtCampusMapStatus);
@@ -139,7 +169,10 @@ final class CampusMapPanel {
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         mapView.onCreate(null);
         mapView.addOnLayoutChangeListener((view, l, t, r, b, oldL, oldT, oldR, oldB) -> {
-            if (style != null && (r - l != oldR - oldL || b - t != oldB - oldT)) fitCampus();
+            if (style != null && (r - l != oldR - oldL || b - t != oldB - oldT)) {
+                fitCampus();
+                renderMarkers();
+            }
         });
         mapView.addOnDidFailLoadingMapListener(error -> {
             if (mapView == null) return;
@@ -176,6 +209,9 @@ final class CampusMapPanel {
         map.getUiSettings().setTiltGesturesEnabled(false);
         map.getUiSettings().setRotateGesturesEnabled(false);
         map.addOnMapClickListener(this::selectPin);
+        map.addOnCameraIdleListener(() -> {
+            if (map != null && map.getCameraPosition().zoom != renderedZoom) renderMarkers();
+        });
         map.setStyle(new Style.Builder().fromUri(STYLE_URL), this::onStyleReady);
     }
 
@@ -188,11 +224,13 @@ final class CampusMapPanel {
         style.addSource(sensorSource);
         style.addSource(positionSource);
         style.addLayer(new SymbolLayer(SENSOR_PINS, SENSOR_SOURCE).withProperties(
-                iconImage(get("pin")), iconAllowOverlap(true), iconIgnorePlacement(true)));
+                iconImage(get("pin")), iconAllowOverlap(true), iconIgnorePlacement(false)));
         SymbolLayer labels = new SymbolLayer(SENSOR_LABELS, SENSOR_SOURCE).withProperties(
-                iconImage(get("label")), iconAnchor(ICON_ANCHOR_LEFT), iconOffset(new Float[]{18f, 0f}));
+                iconImage(get("label")), iconAnchor(ICON_ANCHOR_LEFT), iconOffset(new Float[]{22f, 0f}));
+        labels.setFilter(has("label"));
         labels.setMinZoom((float) NAME_ZOOM);
         style.addLayer(labels);
+        addLandmarks();
         style.addLayer(new CircleLayer("position-dot", POSITION_SOURCE).withProperties(
                 circleColor(0xFF1D64C8), circleRadius(7f), circleStrokeColor(Color.WHITE), circleStrokeWidth(2f)));
         setControlsEnabled(true);
@@ -200,6 +238,33 @@ final class CampusMapPanel {
         renderMarkers();
         startLocation();
         updateText();
+    }
+
+    private void addLandmarks() {
+        List<Feature> places = new ArrayList<>();
+        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
+                activity.getResources().openRawResource(R.raw.gaesin_landmarks), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = reader.readLine()) != null) {
+                if (line.isEmpty() || line.startsWith("#")) continue;
+                String[] place = line.split(",", -1);
+                if (place.length != 4) continue;
+                Feature label = Feature.fromGeometry(Point.fromLngLat(
+                        Double.parseDouble(place[1]), Double.parseDouble(place[0])));
+                String key = "landmark:" + place[3];
+                style.addImage(key, textImage(place[2], 0xFF59503F, 0xE6FFFAE8));
+                label.addStringProperty("icon", key);
+                places.add(label);
+            }
+        } catch (IOException | NumberFormatException invalidLabels) {
+            // A label error must not prevent selecting sensors.
+            return;
+        }
+        style.addSource(new GeoJsonSource("landmarks", FeatureCollection.fromFeatures(places)));
+        SymbolLayer names = new SymbolLayer("landmark-names", "landmarks")
+                .withProperties(iconImage(get("icon")));
+        names.setMinZoom(15.5f);
+        style.addLayer(names);
     }
 
     private void setControlsEnabled(boolean enabled) {
@@ -214,17 +279,22 @@ final class CampusMapPanel {
         int pad = Math.min(dp(18), Math.min(mapView.getWidth(), mapView.getHeight()) / 8);
         map.setMinZoomPreference(0);
         CameraPosition camera = map.getCameraForLatLngBounds(campus, new int[]{pad, pad, pad, pad});
-        if (camera == null) return;
+        if (camera == null) {
+            map.setMinZoomPreference(map.getCameraPosition().zoom);
+            return;
+        }
         map.moveCamera(CameraUpdateFactory.newCameraPosition(camera));
         map.setMinZoomPreference(Math.min(camera.zoom, MAX_ZOOM));
     }
 
-    void setMissions(List<UiIntegrationContract.MissionItem> recommended,
-                     List<UiIntegrationContract.MissionItem> manual, boolean loadFailed) {
+    void setMissions(List<MissionItem> recommended,
+                     List<MissionItem> manual, boolean loadFailed, String blockReason) {
+        this.blockReason = blockReason;
         sensors.clear();
         addMissions(recommended);
         addMissions(manual);
-        if (!sensors.containsKey(selectedSensor)) selectedSensor = null;
+        receivedAt.keySet().retainAll(sensors.values());
+        if (recommended != null && manual != null && !sensors.containsKey(selectedSensor)) selectedSensor = null;
         if (loadFailed) {
             sensorStatus = sensors.isEmpty() ? "탐험 장소를 불러오지 못했어요. 지도 탭을 다시 눌러 주세요."
                     : "일부 탐험 장소를 불러오지 못했어요. 지도 탭을 다시 눌러 주세요.";
@@ -234,69 +304,135 @@ final class CampusMapPanel {
             sensorStatus = sensors.isEmpty() ? "지도에 표시할 탐험 장소가 없어요." : "";
         }
         renderMarkers();
-        updateText();
+        updateCooldowns();
     }
 
-    private void addMissions(List<UiIntegrationContract.MissionItem> missions) {
+    private void addMissions(List<MissionItem> missions) {
         if (missions == null) return;
-        for (UiIntegrationContract.MissionItem sensor : missions) {
+        for (MissionItem sensor : missions) {
             if (sensor.latitude == null || sensor.longitude == null
                     || !(Math.abs(sensor.latitude) <= 90 && Math.abs(sensor.longitude) <= 180)) continue;
             sensors.put(sensor.sensorId, sensor);
+            if (sensor.cooldownRemainingMs > 0) receivedAt.putIfAbsent(sensor, SystemClock.elapsedRealtime());
         }
+    }
+
+    private boolean canExplore(MissionItem item) {
+        return blockReason.isEmpty() && mapError == null && UiMissionPolicy.canSelect(item);
+    }
+
+    private long remaining(MissionItem item) {
+        long now = SystemClock.elapsedRealtime();
+        return CampusPins.remainingMs(item, receivedAt.getOrDefault(item, now), now);
+    }
+
+    private void updateCooldowns() {
+        sensorText.removeCallbacks(countdown);
+        updateText();
+        if (!resumed || receivedAt.isEmpty()) return;
+        long delay = 60_000;
+        for (MissionItem item : receivedAt.keySet()) {
+            long left = remaining(item);
+            if (left == 0) {
+                // A timer can trigger a refresh. Only the server can enable the mission again.
+                refresh.run();
+                return;
+            }
+            delay = Math.min(delay, (left - 1) % 60_000 + 1);
+        }
+        sensorText.postDelayed(countdown, delay);
     }
 
     private void renderMarkers() {
-        if (sensorSource == null) return;
-        List<Feature> features = new ArrayList<>();
-        Feature selected = null;
-        for (UiIntegrationContract.MissionItem sensor : sensors.values()) {
-            boolean highlighted = sensor.sensorId.equals(selectedSensor);
-            String pin = "pin:" + sensor.sensorId + ":" + highlighted;
-            String label = "label:" + sensor.locationName;
-            if (style.getImage(pin) == null) {
-                String number = sensor.sensorId.replaceFirst("^sensor ", "");
-                style.addImage(pin, markerImage(number, highlighted ? 0xFF96561C : 0xFF346957, true));
-            }
-            if (style.getImage(label) == null) {
-                style.addImage(label, markerImage(sensor.locationName, 0xFF253D37, false));
-            }
-            Feature point = Feature.fromGeometry(Point.fromLngLat(sensor.longitude, sensor.latitude));
-            point.addStringProperty("id", sensor.sensorId);
-            point.addStringProperty("pin", pin);
-            point.addStringProperty("label", label);
-            if (highlighted) selected = point;
-            else features.add(point);
+        if (sensorSource == null || mapView.getWidth() == 0 || mapView.getHeight() == 0) return;
+        renderedZoom = map.getCameraPosition().zoom;
+        List<CampusPins.Group> points = new ArrayList<>();
+        for (MissionItem item : sensors.values()) {
+            PointF pixel = map.getProjection().toScreenLocation(new LatLng(item.latitude, item.longitude));
+            points.add(new CampusPins.Group(item, pixel.x, pixel.y));
         }
-        if (selected != null) features.add(selected);
+        CampusPins.combineOverlaps(points, dp(40));
+        groups.clear();
+        List<Feature> features = new ArrayList<>();
+        for (CampusPins.Group group : points) {
+            MissionItem item = group.items.get(0);
+            boolean multiple = group.items.size() > 1;
+            boolean selected = group.items.contains(sensors.get(selectedSensor));
+            boolean available = group.items.stream().anyMatch(this::canExplore);
+            boolean recommended = available && group.items.stream().anyMatch(CampusPins::recommended);
+            String text = multiple ? group.items.size() + "곳" : item.sensorId.replaceFirst("^sensor ", "");
+            int color = selected ? 0xFF96561C : 0xFF346957;
+            if (!available) color = 0xFF616773;
+            String pin = "pin:" + text + ":" + color + ":" + recommended + ":" + selected;
+            if (icons.add(pin)) style.addImage(pin, pinImage(text, color, recommended, selected));
+            LatLng location = multiple
+                    ? map.getProjection().fromScreenLocation(new PointF((float) group.x, (float) group.y))
+                    : new LatLng(item.latitude, item.longitude);
+            Feature point = Feature.fromGeometry(Point.fromLngLat(location.getLongitude(), location.getLatitude()));
+            groups.put(item.sensorId, group.items);
+            point.addStringProperty("id", item.sensorId);
+            point.addStringProperty("pin", pin);
+            if (!multiple && !item.sensorId.equals(item.locationName)) {
+                String key = "label:" + item.locationName;
+                if (icons.add(key)) style.addImage(key, textImage(MainActivity.placeName(item.locationName),
+                        0xFF253D37, Color.WHITE));
+                point.addStringProperty("label", key);
+            }
+            features.add(point);
+        }
         sensorSource.setGeoJson(FeatureCollection.fromFeatures(features));
     }
 
-    private Bitmap markerImage(String text, int color, boolean pin) {
+    private Bitmap pinImage(String text, int color, boolean recommended, boolean selected) {
+        Bitmap image = newImage(40, 40);
+        Canvas canvas = scaledCanvas(image);
+        Paint paint = labelPaint(text.length() > 2 ? 11 : 13);
+        paint.setColor(selected ? 0xFF492A18 : Color.WHITE);
+        canvas.drawCircle(20, 20, 18, paint);
+        paint.setColor(recommended ? 0xFFFFCF52 : Color.WHITE);
+        canvas.drawCircle(20, 20, 16.5f, paint);
+        paint.setColor(color);
+        canvas.drawCircle(20, 20, recommended ? 13.5f : 15, paint);
+        paint.setColor(Color.WHITE);
+        canvas.drawText(text, 20, 20 - (paint.ascent() + paint.descent()) / 2f, paint);
+        if (recommended) {
+            paint.setFilterBitmap(true);
+            canvas.drawBitmap(egg, null, new RectF(24, 0, 40, 16), paint);
+        }
+        return image;
+    }
+
+    private Bitmap textImage(String text, int color, int background) {
+        Paint paint = labelPaint(12);
+        int width = (int) Math.ceil(paint.measureText(text)) + 12;
+        Bitmap image = newImage(width, 22);
+        Canvas canvas = scaledCanvas(image);
+        paint.setColor(background);
+        canvas.drawRoundRect(0, 0, width, 22, 5f, 5f, paint);
+        paint.setColor(color);
+        canvas.drawText(text, width / 2f, 11 - (paint.ascent() + paint.descent()) / 2f, paint);
+        return image;
+    }
+
+    private Paint labelPaint(float size) {
         Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         paint.setTypeface(Typeface.create("sans-serif", Typeface.BOLD));
-        paint.setTextSize(pin ? 12f : 13f);
+        paint.setTextSize(size);
         paint.setTextAlign(Paint.Align.CENTER);
-        int width = pin ? 34 : (int) Math.ceil(paint.measureText(text)) + 12;
-        int height = pin ? 34 : 23;
+        return paint;
+    }
+
+    private Bitmap newImage(int width, int height) {
         Bitmap image = Bitmap.createBitmap(dp(width), dp(height), Bitmap.Config.ARGB_8888);
         image.setDensity(activity.getResources().getDisplayMetrics().densityDpi);
+        return image;
+    }
+
+    private Canvas scaledCanvas(Bitmap image) {
         Canvas canvas = new Canvas(image);
         float density = activity.getResources().getDisplayMetrics().density;
         canvas.scale(density, density);
-        float center = width / 2f;
-        paint.setColor(Color.WHITE);
-        if (pin) {
-            canvas.drawCircle(center, center, 16f, paint);
-            paint.setColor(color);
-            canvas.drawCircle(center, center, 14f, paint);
-            paint.setColor(Color.WHITE);
-        } else {
-            canvas.drawRoundRect(0, 0, width, height, 5f, 5f, paint);
-            paint.setColor(color);
-        }
-        canvas.drawText(text, center, height / 2f - (paint.ascent() + paint.descent()) / 2f, paint);
-        return image;
+        return canvas;
     }
 
     private int dp(float pixels) {
@@ -309,25 +445,68 @@ final class CampusMapPanel {
         List<Feature> hits = map.queryRenderedFeatures(
                 new RectF(point.x - radius, point.y - radius, point.x + radius, point.y + radius),
                 SENSOR_PINS, SENSOR_LABELS);
-        if (hits.isEmpty()) return false;
-        selectedSensor = hits.get(0).getStringProperty("id");
-        renderMarkers();
-        updateText();
+        Set<MissionItem> choices = new LinkedHashSet<>();
+        for (Feature feature : hits) {
+            List<MissionItem> members = groups.get(feature.getStringProperty("id"));
+            if (members != null) choices.addAll(members);
+        }
+        if (choices.isEmpty()) return false;
+        if (choices.size() == 1) {
+            select(choices.iterator().next().sensorId, false);
+        } else {
+            chooser = WoodDialog.with(activity).title("탐험 장소 선택");
+            for (MissionItem item : choices) {
+                chooser.choice(placeLabel(item) + "\n" + availabilityLabel(item),
+                        () -> select(item.sensorId, true));
+            }
+            chooser.onDismiss(() -> chooser = null).show();
+        }
         return true;
     }
 
+    private void select(String id, boolean zoomToPin) {
+        MissionItem item = sensors.get(id);
+        if (item == null || map == null) return;
+        selectedSensor = id;
+        if (zoomToPin) {
+            double zoom = Math.min(MAX_ZOOM, Math.max(NAME_ZOOM, map.getCameraPosition().zoom + 1));
+            map.animateCamera(CameraUpdateFactory.newLatLngZoom(new LatLng(item.latitude, item.longitude), zoom));
+        }
+        renderMarkers();
+        updateText();
+    }
+
+    private String placeLabel(MissionItem item) {
+        String number = item.sensorId.replaceFirst("^sensor ", "센서 ");
+        if (item.sensorId.equals(item.locationName)) return number;
+        return number + " · " + MainActivity.placeName(item.locationName);
+    }
+
+    private String availabilityLabel(MissionItem item) {
+        if (item.cooldownRemainingMs > 0) {
+            long left = remaining(item);
+            return left > 0 ? 1 + (left - 1) / 60_000 + "분 후 탐험 가능" : "다시 확인 중";
+        }
+        if (!UiMissionPolicy.canSelect(item)) return MainActivity.missionAvailability(item);
+        if (!blockReason.isEmpty()) return "지금은 탐험할 수 없어요";
+        if (!CampusPins.recommended(item)) return "직접 고르기";
+        return item.recommendationScore == null ? "추천 장소" : "추천 " + item.recommendationScore + "점";
+    }
+
     private void updateText() {
-        UiIntegrationContract.MissionItem picked = sensors.get(selectedSensor);
-        String label = picked == null ? "핀을 눌러 센서 위치를 확인해요." : picked.locationName;
+        MissionItem picked = sensors.get(selectedSensor);
+        sensorText.setText(picked == null ? "핀을 눌러 탐험 장소를 골라요." : placeLabel(picked));
+        openMission.setVisibility(canExplore(picked) ? View.VISIBLE : View.GONE);
+        String detail = picked == null ? "금색 테두리 · 추천     회색 · 탐험 대기" : availabilityLabel(picked);
         if (picked != null && myLocation != null) {
             float[] meters = new float[1];
             Location.distanceBetween(myLocation.getLatitude(), myLocation.getLongitude(),
                     picked.latitude, picked.longitude, meters);
-            label += " · 직선 약 " + Math.round(meters[0]) + "m";
+            detail = "직선 약 " + Math.round(meters[0]) + "m · " + detail;
         }
-        sensorText.setText(label);
-        if (mapError != null) status.setText(mapError);
-        else status.setText((sensorStatus + "\n" + locationStatus).trim());
+        availability.setText(detail);
+        String message = blockReason.isEmpty() ? sensorStatus : blockReason;
+        status.setText(mapError != null ? mapError : (message + "\n" + locationStatus).trim());
         status.setVisibility(status.getText().length() == 0 ? View.INVISIBLE : View.VISIBLE);
     }
 
@@ -434,18 +613,21 @@ final class CampusMapPanel {
             mapView.onResume();
             resumed = true;
             startLocation();
+            updateCooldowns();
         }
     }
 
     void pause() {
         if (resumed) {
             resumed = false;
+            sensorText.removeCallbacks(countdown);
             stopLocation();
             mapView.onPause();
         }
     }
 
     void stop() {
+        if (chooser != null) chooser.dismiss();
         pause();
         if (started) {
             mapView.onStop();

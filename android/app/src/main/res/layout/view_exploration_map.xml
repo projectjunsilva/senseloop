@@ -35,10 +35,23 @@
             android:minHeight="48dp" android:text="내 위치" />
     </LinearLayout>
 
-    <TextView android:id="@+id/txtCampusSensor" style="@style/WoodBody"
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:lines="2" android:ellipsize="end"
-        android:layout_marginTop="4dp" android:textStyle="bold" android:accessibilityLiveRegion="polite" />
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginTop="6dp" android:orientation="horizontal" android:gravity="center_vertical">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+            android:layout_weight="1" android:orientation="vertical">
+            <TextView android:id="@+id/txtCampusSensor" style="@style/WoodBody"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:lines="2" android:ellipsize="end" android:textStyle="bold"
+                android:accessibilityLiveRegion="polite" />
+            <TextView android:id="@+id/txtCampusAvailability" style="@style/WoodNote.Bold"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:lines="1" android:ellipsize="end" />
+        </LinearLayout>
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnCampusMission"
+            style="@style/WoodButton.Small" android:layout_width="wrap_content"
+            android:layout_height="wrap_content" android:layout_marginStart="6dp"
+            android:minHeight="48dp" android:text="탐험 보기" android:visibility="gone" />
+    </LinearLayout>
     <TextView android:id="@+id/txtCampusMapStatus" style="@style/WoodNote"
         android:layout_width="match_parent" android:layout_height="wrap_content"
         android:lines="2" android:ellipsize="end"

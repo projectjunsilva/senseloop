@@ -11,8 +11,11 @@ javac --release 17 -encoding UTF-8 -d "$output" \
   app/src/main/java/kr/ac/cbnu/senseloop/GamePresentation.java \
   app/src/main/java/kr/ac/cbnu/senseloop/UiIntegrationContract.java \
   app/src/main/java/kr/ac/cbnu/senseloop/UiMissionPolicy.java \
+  app/src/main/java/kr/ac/cbnu/senseloop/CampusPins.java \
   app/src/main/java/kr/ac/cbnu/senseloop/corebridge/GameEconomyActions.java \
+  tests/plainjava/CampusPinsSmokeTest.java \
   tests/plainjava/UiPolicySmokeTest.java \
   tests/plainjava/GameEconomySmokeTest.java
 java -cp "$output" UiPolicySmokeTest
+java -cp "$output" kr.ac.cbnu.senseloop.CampusPinsSmokeTest
 java -cp "$output" kr.ac.cbnu.senseloop.corebridge.GameEconomySmokeTest
