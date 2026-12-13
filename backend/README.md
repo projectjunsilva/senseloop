@@ -145,7 +145,7 @@ python -c 'from getpass import getpass; from secrets import token_bytes; from ad
 
 ## 실측 센서 위치와 게임 연동
 
-조교가 안내한 `GET /sensor/api/map/`의 `latitude`와 `longitude`를 설치 좌표로 사용합니다.
+조교가 안내한 `GET /sensor/api/map`의 `latitude`와 `longitude`를 설치 좌표로 사용합니다.
 [34개 센서 등록 예시](sensor_registry.map.example.json)를 운영 설정 폴더에 복사합니다.
 센서 공용 API v4 부록 B에 명시된 5개 장소명을 반영했으며 나머지 29개는 센서 ID로 표시합니다.
 예시 파일은 모든 센서의 접근을 꺼 둡니다. [지도 캐시 점검](deploy/RESEARCH_MAP.md#센서-설치-좌표-확인) 후
