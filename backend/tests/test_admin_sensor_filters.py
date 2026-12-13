@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
-from admin_campus_map import EAST, NORTH, SOUTH, WEST, position
+from admin_campus_map import EAST, NORTH, SCRIPT_HASH, SOUTH, WEST, position
 from admin_sensor_view import SensorListRow, create_admin_router, sort_rows
 from direct_history_pipeline import collect_direct_window
 from field_ble_quality_store import refresh_field_ble_checkpoints
@@ -76,6 +76,7 @@ class AdminSensorFiltersTest(unittest.TestCase):
             response = self.endpoint(_=None, **kwargs)
         self.assertEqual(200, response.status_code)
         self.assertEqual("no-store", response.headers["cache-control"])
+        self.assertIn(f"script-src 'sha256-{SCRIPT_HASH}'", response.headers["content-security-policy"])
         self.assertEqual(self.before, self.path.read_bytes())
         return response.body.decode()
 
@@ -122,26 +123,35 @@ class AdminSensorFiltersTest(unittest.TestCase):
         sync_map(self.path, client, clock=lambda: NOW + timedelta(minutes=1))
         self.before = self.path.read_bytes()
 
-        page = self.page(sensor=sensor(2))
-        self.assertLess(page.index('class="board"'), page.index('id="campus-map-title"'))
-        self.assertLess(page.index('id="campus-map-title"'), page.index('class="filters"'))
+        page = self.page(sensor=sensor(2), panel="quality")
+        self.assertLess(page.index('class="filters"'), page.index('id="campus-map-title"'))
+        self.assertLess(page.index('id="campus-map-title"'), page.index('aria-label="센서 상태 목록"'))
         self.assertIn("지도에 3대 / 조회 결과 34대 · 좌표 미확인 30대 · 지도 범위 밖 1대", page)
         self.assertIn("© OpenStreetMap contributors", page)
         pins = re.findall(r'<a class="campus-pin ([^"]+)" href="([^"]+)"[^>]+>(\d+)</a>', page)
         self.assertEqual(["02", "05", "06"], [number for _, _, number in pins])
         for state, href, number in pins:
             self.assertIn(f'class="state {state}"', self.rows(page)[f"sensor {number}"])
-            self.assertEqual([f"sensor {number}"], parse_qs(urlsplit(unescape(href)).query)["sensor"])
+            link = urlsplit(unescape(href))
+            query = parse_qs(link.query)
+            self.assertEqual([f"sensor {number}"], query["sensor"])
+            self.assertEqual(["overview"], query["panel"])
+            self.assertEqual("sensor-detail-title", link.fragment)
         self.assertRegex(page, r'<a class="campus-pin caution"[^>]+aria-current="true">02</a>')
 
-        filtered = self.page(state="CAUTION")
-        self.assertRegex(filtered, r'<a class="campus-pin caution"[^>]+state=CAUTION[^>]+>02</a>')
+        filtered = self.page(state="CAUTION", need="MEDIUM", direct_sync="UNAVAILABLE", sort="need")
+        self.assertEqual([sensor(2)], list(self.rows(filtered)))
+        self.assertRegex(filtered, r'<a class="campus-pin caution"[^>]+need=MEDIUM[^>]+state=CAUTION'
+                                   r'[^>]+direct_sync=UNAVAILABLE[^>]+sort=need[^>]+>02</a>')
         self.assertNotIn('class="campus-pin pending"', filtered)
         self.assertNotIn('class="campus-pin inspection_candidate"', filtered)
 
-    def test_campus_map_with_no_coordinates_does_not_load_tiles(self):
+    def test_campus_map_with_no_coordinates_still_has_the_local_basemap(self):
         page = self.page()
         self.assertIn("현재 조회 결과에 지도에 표시할 수 있는 센서가 없습니다.", page)
+        self.assertIn('<svg class="campus-basemap"', page)
+        self.assertIn('data-map-action="reset"', page)
+        self.assertEqual(1, page.count("<script>"))
         self.assertNotIn("tile.openstreetmap.org", page)
         self.assertEqual((0, 0), position(NORTH, WEST))
         x, y = position(SOUTH, EAST)
@@ -250,7 +260,6 @@ class AdminSensorFiltersTest(unittest.TestCase):
         self.assertEqual(3, page.count('class="tile caution"'))
         self.assertNotIn('class="tile inspection_candidate"', page)
         self.assertNotIn('<nav class="board"', self.page(state="PENDING", need="HIGH"))
-        self.assertNotIn("<script", page)
         self.assertIn('class="tile pending"', self.page())
         self.assertIn('class="tile inspection_candidate"', self.page(need="HIGH"))
 

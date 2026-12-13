@@ -126,23 +126,45 @@
     .campus-map-head h3 { font-size: 1rem; }
     .campus-map-head p { font-size: .87rem; }
     .campus-map-body {
-      display: grid; grid-template-columns: minmax(0, 44rem) minmax(9rem, 13rem);
+      display: grid; grid-template-columns: minmax(0, 32rem) minmax(9rem, 12rem);
       justify-content: center; gap: 1rem;
     }
-    .campus-map-viewport { position: relative; min-width: 0; isolation: isolate; }
-    .campus-basemap {
-      position: absolute; inset: 0; overflow: hidden; border-radius: 12px; background: #e5ecee;
-      pointer-events: none;
+    .campus-map-viewport {
+      position: relative; min-width: 0; isolation: isolate; overflow: hidden; overflow: clip;
+      border-radius: 12px; border: 1px solid var(--line); background: #f5f7f3;
     }
-    .campus-basemap img { position: absolute; max-width: none; }
+    .campus-map-viewport.is-zoomed { cursor: grab; touch-action: none; }
+    .campus-map-viewport.is-dragging { cursor: grabbing; }
+    .campus-map-content { position: absolute; inset: 0; transform-origin: top left; }
+    .campus-basemap {
+      position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; fill: none;
+    }
+    .campus-basemap .campus-area { fill: #e9efdf; }
+    .campus-basemap .green-area { fill: #d0e3c1; }
+    .campus-basemap .water-area { fill: #a4d2e2; }
+    .campus-basemap .building-area { fill: #d5d1c3; }
+    .campus-basemap .road-area, .campus-basemap .path-area { fill: #fffaf0; }
+    .campus-basemap .path-line, .campus-basemap .road-line { stroke-linecap: round; stroke-linejoin: round; }
+    .campus-basemap .path-line { stroke: white; stroke-width: 1px; }
+    .campus-basemap .road-line { stroke: #e5d4b5; stroke-width: 1.6px; }
+    .campus-basemap .campus-outline { stroke: #477355; stroke-width: 2px; stroke-linejoin: round; }
     .campus-north, .campus-map-credit {
       position: absolute; z-index: 1; background: #fffffff2; border-radius: 5px; color: var(--ink);
     }
     .campus-north { top: .45rem; left: .45rem; padding: .1rem .32rem; font-size: .76rem; pointer-events: none; }
     .campus-map-credit { right: .3rem; bottom: .3rem; z-index: 4; padding: .1rem .3rem; font-size: .7rem; }
+    .campus-map-controls {
+      position: absolute; top: .5rem; right: .5rem; z-index: 4; display: grid; gap: .3rem;
+    }
+    .campus-map-controls[hidden] { display: none; }
+    .campus-map-controls button {
+      min-width: 2.6rem; min-height: 2.6rem; padding: .15rem .45rem;
+      background: white; color: var(--ink); border: 1px solid var(--line); border-radius: 8px;
+    }
+    .campus-map-controls button:disabled { opacity: .55; cursor: default; }
     .campus-pin {
       position: absolute; left: var(--pin-x); top: var(--pin-y); z-index: 2;
-      transform: translate(-50%, -50%); display: grid; place-items: center;
+      transform: translate(-50%, -50%) scale(var(--pin-scale, 1)); display: grid; place-items: center;
       width: clamp(24px, 3.5vw, 34px); aspect-ratio: 1; border: 2px solid white; border-radius: 50%;
       background: var(--deep); color: white; box-shadow: 0 1px 4px #15223155;
       font-weight: 700; font-size: .78rem;
@@ -379,7 +401,6 @@
         $board
         <p class="board-legend">번호를 누르면 센서 상세를 엽니다. ◆ 점검 후보 · ! 주의 · – 판정 보류 · ✓ 정상</p>
       </div>
-      $campus_map
       <details class="filters">
         <summary>
           <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2">
@@ -387,7 +408,7 @@
           </svg>
           필터 및 정렬
         </summary>
-        <form class="filter-form" method="get" action="/admin/#sensor-list" aria-label="센서 목록 검색 및 정렬">
+        <form class="filter-form" method="get" action="/admin/#sensor-list" aria-label="지도와 센서 목록 검색 및 정렬">
           <div class="filter-field"><label for="state">센서 상태</label><select name="state" id="state">$state_options</select></div>
           <div class="filter-field"><label for="need">재확인 필요도</label><select name="need" id="need">$need_options</select></div>
           <div class="filter-field"><label for="reason">활성 사유</label><select name="reason" id="reason">$reason_options</select></div>
@@ -406,6 +427,7 @@
           <p class="muted filter-note">현장 공백 48시간은 최종 미션 완료 기준의 조회 조건이며 센서 이상이나 게임 등급을 확정하지 않습니다. 선택한 센서 상세는 목록 필터와 별도로 표시됩니다.</p>
         </details>
       </details>
+      $campus_map
       <div class="table-wrap" role="region" aria-label="센서 상태 목록" tabindex="0">
         <table class="sensor-table" role="table">
           <thead><tr>

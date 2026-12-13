@@ -48,6 +48,7 @@ class SessionAndAdminApiTest(TestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict("os.environ", {
             "SENSELOOP_DB": str(Path(folder) / "session.sqlite"),
+            "SENSELOOP_DEMO_MISSIONS": "1",
             "SENSELOOP_TOKEN_KEY": KEY, "ADMIN_ID": "fixture-admin",
             "SENSELOOP_ADMIN_PASSWORD_HASH": ADMIN_HASH,
         }))
@@ -158,7 +159,7 @@ class SessionAndAdminApiTest(TestCase):
         payload = {"reasonCode": "OUT_OF_RANGE", "occurredAt": stamp, "phase": "ACTIVE",
                    "phaseAnchorAt": anchor, "offsetMs": 15000, "deviceEvent": self.device(stamp, 15000)}
         logs = []
-        for delta, status in ((501, 422), (500, 200)):
+        for delta, status in ((1501, 422), (1500, 200)):
             fix = {"fixId": "f1", "sampledOffsetMs": 15000, "fixAgeMs": 200, "distanceMeters": 55,
                    "accuracyMeters": 5, "sampledAt": (self.clock + timedelta(milliseconds=delta)).isoformat()}
             result = self.client.post(uri + "/terminations", headers=self.player,
@@ -171,8 +172,8 @@ class SessionAndAdminApiTest(TestCase):
         with closing(sqlite3.connect(database_path().resolve().as_uri() + "?mode=ro", uri=True)) as db, redirect_stdout(output):
             report(db, logs, SENSOR, self.clock, self.clock + timedelta(minutes=1))
         self.assertIn("sensor 07 422", output.getvalue())
-        self.assertIn("sampleMinusEventMs 501", output.getvalue())
-        self.assertIn("OUT_OF_RANGE 200 OK otherFailedFields [] sampleMinusEventMs 500", output.getvalue())
+        self.assertIn("sampleMinusEventMs 1501", output.getvalue())
+        self.assertIn("OUT_OF_RANGE 200 OK otherFailedFields [] sampleMinusEventMs 1500", output.getvalue())
         self.assertNotIn(sid, output.getvalue())
         self.assertNotIn("127.0.0.1", output.getvalue())
 
@@ -198,7 +199,7 @@ class SessionAndAdminApiTest(TestCase):
             return self.client.post(uri + "/terminations", headers=self.player, json=data)
 
         future = {**body, "requestId": str(uuid4()), "gpsFix": {**fix,
-                  "sampledAt": (occurred + timedelta(milliseconds=501)).isoformat()}}
+                  "sampledAt": (occurred + timedelta(milliseconds=1501)).isoformat()}}
         self.assertEqual(422, submit(future).status_code)
         self.clock += timedelta(milliseconds=2)
         self.assertEqual(422, submit(future).status_code)  # Replay cannot change the original decision.
@@ -223,7 +224,7 @@ class SessionAndAdminApiTest(TestCase):
         def send(**changes):
             return self.client.post(uri + "/terminations", headers=self.player, json={**payload, **changes})
 
-        for changes in ({"sampledAt": (self.clock + timedelta(milliseconds=501)).isoformat()},
+        for changes in ({"sampledAt": (self.clock + timedelta(milliseconds=1501)).isoformat()},
                         {"sampledOffsetMs": 2001}, {"fixAgeMs": 30001},
                         {"sampledOffsetMs": 1500, "fixAgeMs": 29501},
                         {"accuracyMeters": 30.01}, {"distanceMeters": 50}):
@@ -269,8 +270,9 @@ class SessionAndAdminApiTest(TestCase):
                     "advertisement": {"bleName": "sensor 02"}, "deviceEvent": self.device(stamp, 2000),
                     "gpsFix": {"fixId": "f", "sampledOffsetMs": 1500, "distanceMeters": 5,
                                "accuracyMeters": 5, "fixAgeMs": age, **extra}}
+        # This sample is 500 ms old at observation, so a 1001 ms lead gives 1501 ms in total.
         batch = [event("at-limit", 29500), event("stale", 29501),
-                 event("future", 0, sampledAt=(self.clock + timedelta(milliseconds=1)).isoformat())]
+                 event("future", 0, sampledAt=(self.clock + timedelta(milliseconds=1001)).isoformat())]
         reply = self.client.post(uri + "/observations", headers=self.player, json={"events": batch})
         self.assertEqual(200, reply.status_code, reply.text)
         self.assertEqual(["ACTIVE_QUALIFIED", "SESSION_ONLY", "SESSION_ONLY"],
@@ -282,7 +284,7 @@ class SessionAndAdminApiTest(TestCase):
         uri, anchor = self.activate_general_sensor()
         self.clock += timedelta(seconds=2)
         events = []
-        for lead in (259, 500, 501):
+        for lead in (259, 500, 501, 1500, 1501):
             event = self.target(anchor, 2000, str(lead))
             event["fixAgeMs"] = 5
             event["gpsFix"].update(fixAgeMs=5, sampledAt=(
@@ -292,7 +294,7 @@ class SessionAndAdminApiTest(TestCase):
         future_fix["gpsFix"]["sampledOffsetMs"] += 1
         future_ad = self.target(anchor, 2001, "future-ad")
         rows = self.post_events(uri, *events, future_fix, future_ad)
-        self.assertEqual(["ACTIVE_QUALIFIED", "ACTIVE_QUALIFIED", "SESSION_ONLY", "SESSION_ONLY", None],
+        self.assertEqual(["ACTIVE_QUALIFIED"] * 4 + ["SESSION_ONLY", "SESSION_ONLY", None],
                          [r["qualification"] for r in rows])
         self.assertEqual("OBSERVATION_TIME_INVALID", rows[-1]["reasonCode"])
 
@@ -573,6 +575,29 @@ class SessionAndAdminApiTest(TestCase):
         self.assertEqual("COMPLETED", paid["status"])
         self.assertNotEqual("GHOST", paid["reward"]["monster"]["element"])
         self.assertNotIn("COLLECTION_SUCCESS", [g["type"] for g in paid["reward"]["grants"]])
+
+    def test_handset_clock_lead_allows_reward_after_observation_reconciliation(self):
+        uri, anchor = self.activate_general_sensor()
+        self.clock += timedelta(seconds=76)
+        payload = self.ghost_payload(anchor)
+        payload.update(outcomeClaim="OBSERVED_COMPLETE", activeQualifiedTargetObserved=True,
+                       targetObserved=True, observedEventIds=["late"], qualifiedNegativeScanMs=2000)
+        payload["observationManifest"].update(targetEventCount=1, eventIds=["late"])
+        waiting = self.client.post(uri + "/submissions", headers=self.player, json=payload)
+        self.assertEqual("COMPLETION_PENDING", waiting.json()["status"])
+
+        # Field failure: the phone clock led by 634 ms after accounting for fix age.
+        event = self.target(anchor, 2000)
+        event["fixAgeMs"] = 200
+        event["gpsFix"].update(
+            sampledOffsetMs=1900, fixAgeMs=100,
+            sampledAt=(datetime.fromisoformat(event["observedAt"]) + timedelta(milliseconds=434)).isoformat(),
+        )
+        result, = self.post_events(uri, event)
+        self.assertEqual("ACTIVE_QUALIFIED", result["qualification"])
+        paid = self.client.get(uri, headers=self.player).json()
+        self.assertEqual("COMPLETED", paid["status"])
+        self.assertNotEqual("GHOST", paid["reward"]["monster"]["element"])
 
     def _complete_with_sensor_lead(self, lead_ms, expected_valid):
         uri, anchor = self.activate_general_sensor()
@@ -1639,6 +1664,73 @@ print(json.dumps([[response.status_code, response.json()] for response in respon
         detail = self.client.get("/admin/attempts/" + session).json()
         self.assertEqual(first["listId"], detail["startSnapshot"]["selection"]["listId"])
         self.assertEqual([], self.client.get("/admin/audit/temperature").json()["items"])
+
+    def test_default_missions_use_cached_installation_coordinates(self):
+        self.enterContext(patch.dict("os.environ", {
+            "SENSELOOP_DEMO_MISSIONS": "0", "SENSELOOP_SENSOR_REGISTRY": "",
+        }))
+        unavailable = {"sensor 11", "sensor 19", "sensor 24", "sensor 25", "sensor 27", "sensor 30", "sensor 34"}
+        expected = {f"sensor {number:02d}" for number in range(1, 35)} - unavailable
+        client = Mock()
+        client.fetch.return_value = [
+            {"sensor": sensor, "mode": "mobile" if sensor == "sensor 32" else "direct",
+             "latitude": 36.628, "longitude": 127.459, "fresh": False}
+            for sensor in sorted(expected)
+        ] + [
+            {"sensor": "sensor 11", "mode": "direct", "latitude": 0, "longitude": 0},
+            {"sensor": "sensor 19", "mode": "direct", "latitude": 36.628, "longitude": 127.459},
+            {"sensor": "sensor 19", "mode": "mobile", "latitude": 36.629, "longitude": 127.459},
+        ]
+
+        def missions(view):
+            response = self.client.get(f"/api/v1/missions?view={view}", headers=self.player)
+            self.assertEqual(200, response.status_code, response.text)
+            return response.json()
+
+        self.assertEqual([], missions("recommended")["items"])
+        self.assertEqual([], missions("manual")["items"])
+        sync_map(database_path(), client, clock=lambda: self.clock)
+        with closing(open_database()) as db, db:
+            db.execute("INSERT INTO sensor_operations VALUES (?, ?, ?, ?, ?, ?)",
+                       ("sensor 32", "INSPECTION_PENDING", 0, "현장 확인", "1", self.clock.isoformat()))
+
+        recommended = missions("recommended")
+        manual = missions("manual")
+        candidates = recommended["items"] + manual["items"]
+        self.assertEqual(len(expected), len(candidates))
+        self.assertEqual(expected, {item["sensorId"] for item in candidates if item["eligible"]})
+        direct_pick = next(item for item in manual["items"] if item["sensorId"] == "sensor 32")
+        self.assertEqual("테니스장 앞", direct_pick["locationName"])
+
+        denied = self.client.post("/api/v1/attempts", headers=self.player, json={
+            "requestId": str(uuid4()), "sensorId": "sensor 34", "coreRuleVersion": "ghost-core-v2",
+        })
+        self.assertEqual(409, denied.status_code)
+        self.assertEqual("MISSION_UNAVAILABLE", denied.json()["error"]["code"])
+
+        with closing(open_database()) as db, db:
+            db.execute("INSERT INTO sensor_operations VALUES (?, ?, ?, ?, ?, ?)",
+                       ("sensor 20", "UNAVAILABLE", 1, "안전 제한", "1", self.clock.isoformat()))
+        blocked = self.client.post("/api/v1/attempts", headers=self.player, json={
+            "requestId": str(uuid4()), "sensorId": "sensor 20", "coreRuleVersion": "ghost-core-v2",
+        })
+        self.assertEqual(409, blocked.status_code)
+        self.assertEqual("MISSION_UNAVAILABLE", blocked.json()["error"]["code"])
+
+        allowed = self.client.post("/api/v1/attempts", headers=self.player, json={
+            "requestId": str(uuid4()), "sensorId": "sensor 32",
+            "coreRuleVersion": "ghost-core-v2", "listId": manual["listId"],
+        })
+        self.assertEqual(201, allowed.status_code, allowed.text)
+        session = allowed.json()
+        binding = session["sensorBinding"]
+        self.assertEqual(("opensrc4", 36.628, 127.459),
+                         (binding["bleName"], binding["latitude"], binding["longitude"]))
+        gps = self.client.post(f"/api/v1/attempts/{session['sessionId']}/gps", headers=self.player,
+                               json={**self.gps_payload(), "latitude": 36.628, "longitude": 127.459})
+        self.assertEqual(200, gps.status_code, gps.text)
+        self.assertEqual("ACTIVE", gps.json()["status"])
+        client.fetch.assert_called_once()
 
     def test_map_template_and_gps_use_only_approved_current_installation_coordinates(self):
         template = Path(__file__).resolve().parents[1] / "sensor_registry.map.example.json"

@@ -334,18 +334,35 @@ class SensorRegistration(BaseModel):
     accessAllowed: bool = Field(default=True, strict=True)
 
 
+MAP_LOCATION_NAMES = {
+    "sensor 07": "도서관 뒷편(진로창업본부 입구)",
+    "sensor 15": "사회과학대 입구",
+    "sensor 31": "사회과학대 옆 이마트24 건너편",
+    "sensor 32": "테니스장 앞",
+    "sensor 33": "테니스장 건너편",
+}
+DEFAULT_SENSOR_REGISTRATIONS = {
+    sensor: SensorRegistration(sensorId=sensor, locationName=MAP_LOCATION_NAMES.get(sensor, sensor),
+                               latitude=None, longitude=None, useMapCoordinates=True)
+    for sensor in SENSORS
+}
+
+
 def mission_items(db, map_snapshot=None):
     configured = os.environ.get("SENSELOOP_SENSOR_REGISTRY")
-    if not configured:
+    if configured:
+        try:
+            entries = TypeAdapter(list[SensorRegistration]).validate_json(Path(configured).read_bytes())
+            sensors = {item.sensorId: item for item in entries}
+            if not entries or len(sensors) != len(entries) or any(sensor != canonical_sensor(sensor) for sensor in sensors):
+                raise ValueError
+        except (OSError, ValidationError, ValueError):
+            raise AdminError(503, "SERVER_NOT_CONFIGURED", "센서 위치 설정을 확인하세요.") from None
+    elif os.environ.get("SENSELOOP_DEMO_MISSIONS") == "1":
         return demo_missions()
-    try:
-        entries = TypeAdapter(list[SensorRegistration]).validate_json(Path(configured).read_bytes())
-        sensors = {item.sensorId: item for item in entries}
-        if not entries or len(sensors) != len(entries) or any(sensor != canonical_sensor(sensor) for sensor in sensors):
-            raise ValueError
-    except (OSError, ValidationError, ValueError):
-        raise AdminError(503, "SERVER_NOT_CONFIGURED", "센서 위치 설정을 확인하세요.") from None
-    if map_snapshot is None and any(item.useMapCoordinates for item in entries):
+    else:
+        sensors = DEFAULT_SENSOR_REGISTRATIONS
+    if map_snapshot is None and any(item.useMapCoordinates for item in sensors.values()):
         map_snapshot = read_map_snapshot(db)
     items = []
     for sensor in SENSORS:
@@ -438,7 +455,7 @@ ACTIVE_MS = 300_000
 GRACE_MS = 600_000
 FIX_AGE_MS = 30_000
 # Only the optional handset wall clock can lead by this much, never the monotonic fix.
-GPS_SAMPLE_MAX_LEAD = timedelta(milliseconds=500)
+GPS_SAMPLE_MAX_LEAD = timedelta(milliseconds=1500)
 
 
 COLLECTION_SUCCESS_UNITS = 5_000_000
