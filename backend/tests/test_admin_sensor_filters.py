@@ -127,6 +127,11 @@ class AdminSensorFiltersTest(unittest.TestCase):
         self.assertLess(page.index('class="filters"'), page.index('id="campus-map-title"'))
         self.assertLess(page.index('id="campus-map-title"'), page.index('aria-label="센서 상태 목록"'))
         self.assertIn("지도에 3대 / 조회 결과 34대 · 좌표 미확인 30대 · 지도 범위 밖 1대", page)
+        self.assertIn('sensor 03</a><span>좌표 충돌</span>', page)
+        self.assertIn('sensor 04</a><span>지도 범위 밖</span>', page)
+        self.assertIn('sensor 07</a><span>좌표 오류</span>', page)
+        self.assertIn('sensor 08</a><span>좌표 없음</span>', page)
+        self.assertIn('data-reason="Direct 지연 · 5분 이상"', page)
         self.assertIn("© OpenStreetMap contributors", page)
         pins = re.findall(r'<a class="campus-pin ([^"]+)" href="([^"]+)"[^>]+>(\d+)</a>', page)
         self.assertEqual(["02", "05", "06"], [number for _, _, number in pins])
@@ -145,6 +150,17 @@ class AdminSensorFiltersTest(unittest.TestCase):
                                    r'[^>]+direct_sync=UNAVAILABLE[^>]+sort=need[^>]+>02</a>')
         self.assertNotIn('class="campus-pin pending"', filtered)
         self.assertNotIn('class="campus-pin inspection_candidate"', filtered)
+        self.assertNotIn('class="campus-missing"', filtered)
+        legend = filtered.split('class="campus-map-legend"', 1)[1].split('</ul>', 1)[0]
+        links = {state: urlsplit(unescape(href)) for state, href in
+                 re.findall(r'<li class="([^"]+)"><a href="([^"]+)"', legend)}
+        self.assertEqual("campus-map", links["caution"].fragment)
+        self.assertEqual(["ALL"], parse_qs(links["caution"].query)["state"])
+        replaced = parse_qs(links["pending"].query)
+        self.assertEqual(["PENDING"], replaced["state"])
+        self.assertEqual(["MEDIUM"], replaced["need"])
+        self.assertEqual(["UNAVAILABLE"], replaced["direct_sync"])
+        self.assertEqual(["need"], replaced["sort"])
 
     def test_campus_map_with_no_coordinates_still_has_the_local_basemap(self):
         page = self.page()
