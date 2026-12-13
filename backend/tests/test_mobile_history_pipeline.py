@@ -95,7 +95,7 @@ class MobileHistoryPipelineTest(unittest.TestCase):
                 open_url.reset_mock()
                 open_url.side_effect = [page(cursor="continue"), HTTPError("https://research.example",code,"later",header,None)]
                 paused = self.collect(mobile)
-                deadline = NOW + timedelta(seconds=30)
+                deadline = NOW + timedelta(hours=1)
                 self.assertEqual(deadline, paused.retry_at)
                 open_url.reset_mock()
                 open_url.side_effect = [page(),page()]

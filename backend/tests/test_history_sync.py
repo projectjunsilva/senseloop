@@ -117,8 +117,8 @@ class HistoryClientTest(unittest.TestCase):
                     mode="direct",
                 )
 
-        self.assertEqual([index * 5 for index in range(34)], request_times)
-        self.assertEqual(12, sum(at < 60 for at in request_times))
+        self.assertEqual([index * 10 for index in range(34)], request_times)
+        self.assertEqual(6, sum(at < 60 for at in request_times))
 
     def test_uses_saved_cursor_for_the_next_http_request(self):
         from functools import partial

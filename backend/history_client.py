@@ -8,7 +8,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
-MIN_HISTORY_REQUEST_INTERVAL_SECONDS = 5.0
+MIN_HISTORY_REQUEST_INTERVAL_SECONDS = 10.0
 HISTORY_OUTAGE_WAIT_SECONDS = 3600
 
 
@@ -26,11 +26,9 @@ def shared_failure_status(error: str | None) -> str | None:
 
 
 def shared_retry_delay(error: str | None, delay: float | None) -> float | None:
-    """Keep the API's 429/503 backoff and apply a one-hour floor to other outages."""
+    """Pause shared collection for at least one hour, or a longer Retry-After."""
     if not shared_failure_status(error):
         return delay
-    if error in {"HTTP 429", "HTTP 503"}:
-        return max(MIN_HISTORY_REQUEST_INTERVAL_SECONDS, delay or 0)
     return max(HISTORY_OUTAGE_WAIT_SECONDS, delay or 0)
 
 
