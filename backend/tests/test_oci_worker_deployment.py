@@ -70,6 +70,27 @@ class OciWorkerDeploymentTest(unittest.TestCase):
         ble.assert_not_called()
         state.assert_not_called()
 
+    def test_persistent_database_lock_defers_a_full_interval_without_restarting_worker(self):
+        self.path.touch()
+        with closing(sqlite3.connect(self.path)) as writer, closing(sqlite3.connect(self.path, timeout=0)) as collector:
+            writer.execute("BEGIN IMMEDIATE")
+            with self.assertRaises(sqlite3.OperationalError) as failure:
+                collector.execute("BEGIN IMMEDIATE")
+
+        with (patch.dict("os.environ", {"SENSELOOP_EXTERNAL_ANALYSIS": "1"}),
+              self.cli(once=False),
+              patch("direct_sync_worker.run_cycle", side_effect=failure.exception) as collect,
+              patch("direct_sync_worker.sleep", side_effect=KeyboardInterrupt) as wait,
+              redirect_stdout(io.StringIO()) as result, redirect_stderr(io.StringIO()) as telemetry,
+              self.assertRaises(KeyboardInterrupt)):
+            main()
+        collect.assert_called_once()
+        wait.assert_called_once_with(3600)
+        report = json.loads(result.getvalue())
+        self.assertEqual("database_busy", report["status"])
+        self.assertIsInstance(datetime.fromisoformat(report["retryAt"]), datetime)
+        self.assertIn('"status":"database_busy"', telemetry.getvalue())
+
     @patch("history_client.urlopen")
     def test_missing_database_prevents_collection_and_file_creation(self, request):
         with self.cli(), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exc:

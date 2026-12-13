@@ -4,6 +4,7 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock, patch
 
 from history_sync import sync_next_page
 
@@ -44,6 +45,63 @@ class HistorySyncTest(unittest.TestCase):
                 [([{"temp": 20}], "page-2"), ([{"temp": 21}], None)],
                 [(json.loads(rows), cursor) for rows, cursor in pages],
             )
+
+    def test_commit_lock_retries_the_page_and_assessments_without_another_request(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "history.sqlite3"
+            with closing(sqlite3.connect(path)) as reader:
+                self.assertEqual("delete", reader.execute("PRAGMA journal_mode=DELETE").fetchone()[0])
+                reader.execute("CREATE TABLE assessed (page INTEGER PRIMARY KEY)")
+
+                def respond(_cursor):
+                    reader.execute("BEGIN")
+                    reader.execute("SELECT * FROM history_sync_pages").fetchall()
+                    return {"rows": [{"temp": 20}], "next_cursor": "page-2"}
+
+                def release(_delay):
+                    # The failed COMMIT left neither cursor nor assessments behind.
+                    self.assertEqual([], reader.execute("SELECT * FROM history_sync_pages").fetchall())
+                    self.assertEqual([], reader.execute("SELECT * FROM assessed").fetchall())
+                    reader.rollback()
+
+                def store(db, page_number, _rows):
+                    db.execute("INSERT INTO assessed VALUES (?)", (page_number,))
+
+                fetch = Mock(side_effect=respond)
+                with (patch("history_sync.connect_history_database",
+                            side_effect=lambda db: sqlite3.connect(db, timeout=0)),
+                      patch("history_sync.sleep", side_effect=release) as retry):
+                    self.assertEqual("page-2", sync_next_page(path, "window", fetch, store_assessments=store))
+                fetch.assert_called_once_with(None)
+                retry.assert_called_once()
+                self.assertEqual([(1, "page-2")], reader.execute(
+                    "SELECT page_number, next_cursor FROM history_sync_pages").fetchall())
+                self.assertEqual([(1,)], reader.execute("SELECT page FROM assessed").fetchall())
+
+    def test_persistent_commit_lock_keeps_the_last_committed_cursor(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "history.sqlite3"
+            with closing(sqlite3.connect(path)) as reader:
+                reader.execute("PRAGMA journal_mode=DELETE")
+                sync_next_page(path, "window", lambda _: {"rows": [], "next_cursor": "page-2"})
+
+                def respond(_cursor):
+                    reader.execute("BEGIN")
+                    reader.execute("SELECT * FROM history_sync_pages").fetchall()
+                    return {"rows": [{"temp": 20}], "next_cursor": "page-3"}
+
+                fetch = Mock(side_effect=respond)
+                with (patch("history_sync.connect_history_database",
+                            side_effect=lambda db: sqlite3.connect(db, timeout=0)),
+                      patch("history_sync.sleep") as retry,
+                      self.assertRaises(sqlite3.OperationalError) as error):
+                    sync_next_page(path, "window", fetch)
+                self.assertEqual(sqlite3.SQLITE_BUSY, error.exception.sqlite_errorcode)
+                self.assertEqual((1, 2, 4), tuple(call.args[0] for call in retry.call_args_list))
+                fetch.assert_called_once_with("page-2")
+                self.assertEqual([(1, "page-2")], reader.execute(
+                    "SELECT page_number, next_cursor FROM history_sync_pages").fetchall())
+
 
 class HistoryClientTest(unittest.TestCase):
     def test_seven_days_of_ten_second_samples_use_thirteen_pages_once(self):
