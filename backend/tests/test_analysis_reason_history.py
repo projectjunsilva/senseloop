@@ -96,6 +96,17 @@ class ReasonHistoryTest(unittest.TestCase):
         return [item["action"] for item in reversed(self.history(minute)["events"])
                 if ((item["before"] or item["after"] or {}).get("code") == code)]
 
+    def test_confirmed_direct_absence_without_prior_record_is_logged_and_recovers(self):
+        self.collect(0, [], start=at(-36 * 60))
+        summary = self.evaluate(0)
+        self.assertEqual("INSPECTION_CANDIDATE", summary["state"])
+        self.assertEqual("HIGH", summary["recheck_need"])
+        code = "DIRECT_LONG_ABSENCE"
+        self.assertEqual(["ACTIVATED"], self.actions(0, code))
+        self.collect(60, [reading(at(59))], start=at(0))
+        self.evaluate(60)
+        self.assertEqual(["ACTIVATED", "CLEARED"], self.actions(60, code))
+
     def test_direct_first_detection_reconfirmation_and_exact_coverage_age(self):
         self.collect(0,[reading(at(-60))])
         self.evaluate(1)

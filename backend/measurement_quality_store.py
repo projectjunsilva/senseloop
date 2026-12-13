@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from analysis_policy import require_policy
 from history_page_payload import page_members
+from direct_status import DEFAULT_HISTORY_LAG
 from sensor_analysis.history import Field, HistoryRow, number
 from sensor_analysis.quality import (
     RULE_VERSION, QualityEvidence, QualityReason, QualityReport, QualityScope,
@@ -227,8 +228,15 @@ def _window_rows(db, sensor, mode, key, checked_at):
 
 def _apply_window(db, sensor, mode, key, checked_at, previous):
     rows = _window_rows(db, sensor, mode, key, checked_at)
+    end = datetime.fromisoformat(json.loads(key)[3])
+    cutoff = None
+    if mode == "direct" and checked_at - end <= DEFAULT_HISTORY_LAG and db.execute(
+        "SELECT 1 FROM direct_history_windows WHERE sensor=? AND end_at>? AND checked_at<=? LIMIT 1",
+        (sensor, end.isoformat(), checked_at.isoformat()),
+    ).fetchone() is None:
+        cutoff = end
     report = evaluate_measurement_quality(
-        rows, as_of=checked_at, previous=previous.report if previous else None)
+        rows, as_of=checked_at, previous=previous.report if previous else None, measurement_cutoff=cutoff)
     db.executemany("INSERT INTO measurement_quality_seen(fingerprint) VALUES (?)",
                    [(row.fingerprint,) for row in rows])
     incomplete = previous.bootstrap_incomplete if previous else False

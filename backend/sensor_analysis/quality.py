@@ -138,7 +138,7 @@ def _clear(tracker, scope, code, evidence, at, transitions):
         transitions.append(QualityTransition(scope, code, "CLEARED", at, evidence))
 
 
-def _evaluate_fields(tracker, scope, at, transitions, recovery_exclusions=()):
+def _evaluate_fields(tracker, scope, at, transitions, recovery_exclusions=(), measurement_cutoff=None):
     latest = _latest(tracker)
     if not latest:
         return
@@ -151,8 +151,9 @@ def _evaluate_fields(tracker, scope, at, transitions, recovery_exclusions=()):
 
     if len(latest) != REQUIRED_SAMPLES:
         return
+    cutoff = at if measurement_cutoff is None else measurement_cutoff
     if all(item.invalid for item in latest) and all(
-        at - ERROR_WINDOW <= item.measured_at <= at for item in latest
+        cutoff - ERROR_WINDOW <= item.measured_at <= cutoff for item in latest
     ):
         _activate(tracker, scope, "PERSISTENT_MEASUREMENT_ERROR", latest,
                   at, transitions, persistent=True)
@@ -166,6 +167,7 @@ def _evaluate_fields(tracker, scope, at, transitions, recovery_exclusions=()):
 def evaluate_measurement_quality(
     rows: Iterable[HistoryRow], *, as_of: datetime,
     previous: QualityReport | None = None,
+    measurement_cutoff: datetime | None = None,
 ) -> QualityReport:
     """Replay first assessments in availability order and use actual measurement
     time for the latest independent samples. No external I/O or game-state change.
@@ -273,7 +275,8 @@ def evaluate_measurement_quality(
                 _record(tracker, valid)
 
         for scope in sorted(touched):
-            _evaluate_fields(trackers[scope], scope, at, transitions, recovery_exclusions[scope])
+            _evaluate_fields(trackers[scope], scope, at, transitions, recovery_exclusions[scope],
+                             measurement_cutoff)
 
     # Advancing the clock without a new assessment does not create a new
     # measurement, promote stale data, or erase a confirmed reason.

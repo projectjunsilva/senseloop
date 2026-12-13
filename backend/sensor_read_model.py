@@ -9,12 +9,13 @@ from datetime import datetime, timedelta
 
 from analysis_policy import SETTINGS, require_policy
 
-from direct_history_pipeline import saved_result, utc
-from direct_status import DirectReason
+from direct_history_pipeline import direct_gap_start, saved_result, utc
+from direct_status import DEFAULT_HISTORY_LAG, DIRECT_ABSENCE_SECONDS, DirectReason
 from field_ble_quality_store import (
     BleCheckpointIncompatible, observation_rows, read_field_ble_checkpoint,
 )
 from known_sensor_issues import read_registered_zero_rules
+from research_map import read_map_snapshot
 from sensor_analysis.history import SENSORS, canonical_sensor
 from sensor_analysis.ble_timestamp import (
     BleMeasurementTime, aware_timestamp, latest_evidence, measurement_time_evidence,
@@ -60,6 +61,19 @@ class DirectSnapshot:
     unavailable_reason: str | None = "HISTORY_NOT_CHECKED"
     window_has_measurement: bool | None = None
     confirmed_age: timedelta | None = None
+    coverage_end_at: datetime | None = None
+    absence_since: datetime | None = None
+    map_conflict: bool = False
+
+    @property
+    def reported_reason(self):
+        return DirectReason.LONG_ABSENCE if self.absence_since is not None else self.reason
+
+    @property
+    def reported_age(self):
+        if self.absence_since is not None:
+            return self.coverage_end_at - self.absence_since
+        return self.confirmed_age
 
 
 def read_direct_snapshots(
@@ -89,6 +103,11 @@ def read_direct_snapshots(
                 result[sensor] = DirectSnapshot(sensor, unavailable_reason="HISTORY_DEFERRED")
         return result
     has_table_failures = has_table(db, "direct_history_failures")
+    has_pages = has_table(db, "history_sync_pages")
+    mapping = read_map_snapshot(db)
+    last_map_success = mapping["last_success_at"]
+    map_current = (mapping["latest_available"] and last_map_success is not None
+                   and timedelta(0) <= as_of - datetime.fromisoformat(last_map_success) <= timedelta(minutes=5))
 
     for sensor in ids:
         success = db.execute(
@@ -144,6 +163,21 @@ def read_direct_snapshots(
             ).fetchone()[0]
             if previous_measurement is not None:
                 measured_at = datetime.fromisoformat(previous_measurement)
+        coverage_end = datetime.fromisoformat(success[3]) if success else None
+        absence_since = None
+        map_conflict = False
+        if (available and coverage_end is not None and has_pages
+                and as_of - coverage_end <= (max_sync_lag or DEFAULT_HISTORY_LAG)):
+            cutoff = coverage_end - timedelta(seconds=DIRECT_ABSENCE_SECONDS)
+            if measured_at is None or measured_at <= cutoff:
+                absence_since = direct_gap_start(db, sensor, cutoff, coverage_end, as_of)
+                if absence_since is not None and measured_at is not None:
+                    absence_since = max(absence_since, measured_at)
+                cached = mapping["sensors"][sensor]["direct"] if map_current else None
+                if (absence_since is not None and cached is not None and cached["present_in_latest_success"]
+                        and cached["measured_at"] and datetime.fromisoformat(cached["measured_at"]) > cutoff):
+                    map_conflict = True
+                    absence_since = None
         result[sensor] = DirectSnapshot(
             sensor, available, reason, need,
             measured_at,
@@ -152,6 +186,7 @@ def read_direct_snapshots(
             unavailable_reason,
             success[0] is not None if success is not None else None,
             confirmed.status.age if confirmed else None,
+            coverage_end, absence_since, map_conflict,
         )
     return result
 
@@ -318,7 +353,7 @@ def summarize_confirmed_reasons(
     quality_reasons: tuple[QualityReason, ...] = (),
 ) -> tuple[str, str | None]:
     """Apply C-04 to confirmed Direct/BLE/quality reasons and input coverage."""
-    if (field.ble_reason == "BLE_NO_OBSERVATION_REPEATED"
+    if (direct.absence_since is not None or field.ble_reason == "BLE_NO_OBSERVATION_REPEATED"
             or any(reason.state == "INSPECTION_CANDIDATE" for reason in quality_reasons)):
         return "INSPECTION_CANDIDATE", "HIGH"
     if direct.reason == DirectReason.STALE:

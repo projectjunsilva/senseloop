@@ -16,6 +16,7 @@ from direct_history_pipeline import saved_result, utc
 from sensor_read_model import ANALYSIS_RULE_VERSION, has_table, managed_sensors
 from field_ble_quality_store import observation_rows
 from known_sensor_issues import active_issue_scopes
+from direct_status import DIRECT_ABSENCE_SECONDS
 from measurement_quality_store import _evidence_list
 from sensor_analysis.history import SENSORS, RULE_VERSION as INPUT_VERSION
 from sensor_analysis.ble_quality import BLE_INPUT_RULE_VERSION
@@ -29,7 +30,8 @@ class ReasonHistorySnapshotChanged(RuntimeError):
 
 STORE_VERSION = "analysis-reason-history-1"
 _CONFIGURED_LAG = object()
-DIRECT_CODES = {"DIRECT_DELAYED", "DIRECT_STALE"}
+
+DIRECT_CODES = {"DIRECT_DELAYED", "DIRECT_STALE", "DIRECT_LONG_ABSENCE"}
 NEGATIVE_CODES = {"BLE_NO_OBSERVATION_SINGLE", "BLE_NO_OBSERVATION_REPEATED"}
 QUALITY_CODES = {"MEASUREMENT_ERROR", "PERSISTENT_MEASUREMENT_ERROR", "TIMESTAMP_ERROR"}
 LEGACY_SOURCE_UNIDENTIFIED = "LEGACY_NEGATIVE_SOURCE_UNIDENTIFIED"
@@ -86,6 +88,7 @@ def _config(max_sync_lag):
             "direct_max_sync_lag_seconds": max_sync_lag.total_seconds() if max_sync_lag else None,
             "direct_delayed_seconds": SETTINGS.direct_delayed_seconds,
             "direct_stale_seconds": SETTINGS.direct_stale_seconds,
+            "direct_long_absence_seconds": DIRECT_ABSENCE_SECONDS,
             "ble_stale_seconds": BLE_STALE_AFTER.total_seconds(),
             "error_window_seconds": ERROR_WINDOW.total_seconds(),
             "required_samples": REQUIRED_SAMPLES,
@@ -120,6 +123,9 @@ def _direct_proof(db, sensor, direct, as_of):
         result.update(coverage_end_at=iso(datetime.fromisoformat(row[3])), window_key=row[4],
                       last_measured_at=iso(actual.last_direct_at),
                       age_ms=actual.status.age // timedelta(milliseconds=1) if actual.status.age is not None else None)
+    if direct.absence_since is not None:
+        result.update(absence_since=iso(direct.absence_since),
+                      age_ms=direct.reported_age // timedelta(milliseconds=1))
     return result
 
 
@@ -274,8 +280,13 @@ def _recovery(old, reasons, direct, field, quality, sensor, ble_ok, refs):
                 or _later(prior["checked_at"], direct["checked_at"])):
             return None
         stale = reasons.get("direct:DIRECT_STALE")
+        long_absence = reasons.get("direct:DIRECT_LONG_ABSENCE")
+        if code in ("DIRECT_DELAYED", "DIRECT_STALE") and long_absence is not None:
+            return {"cause": "PROMOTED_TO_DIRECT_LONG_ABSENCE", "evidence": long_absence["evidence"]}
         if code == "DIRECT_DELAYED" and stale is not None:
             return {"cause": "PROMOTED_TO_DIRECT_STALE", "evidence": stale["evidence"]}
+        if code == "DIRECT_LONG_ABSENCE" and direct["age_ms"] >= DIRECT_ABSENCE_SECONDS * 1000:
+            return None
         if _later(direct["last_measured_at"], prior["last_measured_at"]):
             return {"cause": "NEW_VALID_DIRECT", "evidence": direct}
         return None

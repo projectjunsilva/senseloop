@@ -110,6 +110,15 @@ class AnalysisIntegrationScenariosTest(unittest.TestCase):
     def refresh(self, now):
         return refresh_field_ble_checkpoints(self.path,as_of=now)
 
+    def test_current_direct_quality_uses_window_end_but_backfill_cannot_promote(self):
+        self.assertTrue(self.collect(at(-180), [reading(at(n), temp=-50) for n in (-183,-182,-181)],
+                                     checked=at(-1)).complete)
+        self.assertNotIn("PERSISTENT_MEASUREMENT_ERROR", codes(self.row(at(-1))))
+        errors = [reading(at(n), temp=-50) for n in (-3, -2, -1)]
+        self.assertTrue(self.collect(BASE, errors, checked=at(17)).complete)
+        self.assertIn("PERSISTENT_MEASUREMENT_ERROR", codes(self.row(at(17))))
+        self.assertEqual("INSPECTION_CANDIDATE", self.row(at(17))["state"])
+
     def test_ble_quality_recovery_does_not_clear_direct_stale(self):
         self.assertTrue(self.collect(BASE,[reading(at(-90))]).complete)
         for minute in (1,2,3):

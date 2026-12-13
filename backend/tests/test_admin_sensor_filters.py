@@ -100,6 +100,26 @@ class AdminSensorFiltersTest(unittest.TestCase):
         self.assertIn("센서 0대 / 전체 34대", page)
         self.assertIn("조건에 맞는 센서가 없습니다.", page)
 
+    def test_admin_displays_confirmed_long_absence_and_map_only_warning(self):
+        collect_direct_window(
+            self.path, HistorySource([]), sensor=sensor(7), start=NOW - timedelta(hours=36),
+            end=NOW, clock=lambda: NOW,
+        )
+        client = Mock(spec=MapClient)
+        client.fetch.return_value = [{
+            "sensor": sensor(8), "mode": "direct", "temperature": 18, "co2": 540,
+            "time": (NOW - timedelta(days=24)).isoformat(), "fresh": False,
+        }]
+        sync_map(self.path, client, clock=lambda: NOW)
+        self.before = self.path.read_bytes()
+        page = self.page()
+        rows = self.rows(page)
+        self.assertIn("Direct 36시간 이상 미수신 확인", rows[sensor(7)])
+        self.assertIn("점검 후보", rows[sensor(7)])
+        self.assertIn("확인 필요 · Map 장기 미갱신, History 확인 대기", rows[sensor(8)])
+        self.assertIn("판정 보류", rows[sensor(8)])
+        self.assertEqual([sensor(7)], self.ids(reason="DIRECT_LONG_ABSENCE"))
+
     def test_map_snapshot_shows_live_direct_without_overwriting_history(self):
         def sample(number, mode, temperature, age):
             return {
