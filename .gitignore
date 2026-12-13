@@ -11,11 +11,13 @@ __pycache__/
 .venv/
 venv/
 .env
+backend/analysis_settings.local.json
 
 # SQLite
 *.db
 *.sqlite
 *.sqlite3
+*.receipts/
 
 # OS
 .DS_Store
@@ -27,3 +29,9 @@ Thumbs.db
 
 # Research map worker runtime lock
 *.map-worker.lock
+
+# Analysis worker runtime lock
+*.analysis-worker.lock
+
+# Direct and Mobile history worker runtime lock
+*.history-worker.lock

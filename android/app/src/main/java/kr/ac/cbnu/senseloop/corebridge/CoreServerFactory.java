@@ -37,10 +37,13 @@ public final class CoreServerFactory {
     }
 
     static HttpCoreServerApi createHttp(Context context, String baseUrl) {
+        return new HttpCoreServerApi(baseUrl, createAccount(context, baseUrl));
+    }
+
+    static AccountTokenProvider createAccount(Context context, String baseUrl) {
         KeyValueStore authStore = new PrefsKeyValueStore(context, AUTH_PREFS_FILE);
-        AccountTokenProvider tokens = new AccountTokenProvider(baseUrl, authStore, new CoreSessionController.Ids() {
+        return new AccountTokenProvider(baseUrl, authStore, new CoreSessionController.Ids() {
             @Override public String newUuid() { return UUID.randomUUID().toString(); }
         });
-        return new HttpCoreServerApi(baseUrl, tokens);
     }
 }

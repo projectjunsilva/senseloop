@@ -10,7 +10,9 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from sensor_analysis.history import Field, HistoryRow, history_row_fingerprint, number
+from analysis_policy import require_policy
+from history_page_payload import page_members
+from sensor_analysis.history import Field, HistoryRow, number
 from sensor_analysis.quality import (
     RULE_VERSION, QualityEvidence, QualityReason, QualityReport, QualityScope,
     QualitySnapshot, QualityTransition, evaluate_measurement_quality,
@@ -111,6 +113,7 @@ def _checkpoint(db, sensor, mode):
 
 def read_quality_checkpoints(db, *, as_of):
     """Read-only admin access. Missing schema or incompatible version stays unknown."""
+    require_policy(db)
     if not _exists(db, "measurement_quality_checkpoints"):
         return {}
     return {
@@ -178,8 +181,11 @@ def _window_rows(db, sensor, mode, key, checked_at):
         if page != count or final:
             raise MissingQualitySource("Incomplete cursor chain.")
         final = cursor is None
-        for raw in json.loads(payload):
-            raws[history_row_fingerprint(raw)] = raw
+        try:
+            _, members = page_members(payload)
+        except (ValueError, TypeError, RecursionError) as exc:
+            raise MissingQualitySource("Unreadable history page.") from exc
+        raws.update(members)
     if count == 0 or not final:
         raise MissingQualitySource("Final history page unavailable.")
 
@@ -213,8 +219,9 @@ def _window_rows(db, sensor, mode, key, checked_at):
                 continue
             # The original validity/error decision remains immutable. For the quality
             # rule, evidence becomes available only when the whole window completes.
-            result.append(HistoryRow(raws[fingerprint], owner, path, stamp, checked_at,
-                                     errors, _field(temp), _field(gas), kind, version))
+            result.append(HistoryRow(raws[fingerprint] or {}, owner, path, stamp, checked_at,
+                                     errors, _field(temp), _field(gas), kind, version,
+                                     source_fingerprint=fingerprint))
     return result
 
 
@@ -223,7 +230,7 @@ def _apply_window(db, sensor, mode, key, checked_at, previous):
     report = evaluate_measurement_quality(
         rows, as_of=checked_at, previous=previous.report if previous else None)
     db.executemany("INSERT INTO measurement_quality_seen(fingerprint) VALUES (?)",
-                   [(history_row_fingerprint(row.raw),) for row in rows])
+                   [(row.fingerprint,) for row in rows])
     incomplete = previous.bootstrap_incomplete if previous else False
     _store_report(db, sensor, mode, report, incomplete)
     return StoredQuality(report, incomplete)

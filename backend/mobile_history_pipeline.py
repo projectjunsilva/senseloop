@@ -7,11 +7,14 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable, Iterable
 from urllib.error import HTTPError, URLError
 
+from analysis_policy import bind_policy, require_policy
+from analysis_requests import enqueue_analysis_recheck
 from direct_history_batch import HistoryBatchResult, collect_history_batch
 from direct_history_pipeline import KST, first_assessment, prepare_storage, utc
 from history_database import HistoryDatabase, connect_history_database
 from history_client import HistoryClient, HistoryRetryLater
 from history_sync import sync_next_page
+from known_sensor_issues import read_registered_zero_rules
 from measurement_quality_store import (
     initialize_quality_path, prepare_quality_storage, store_completed_quality_window,
 )
@@ -49,6 +52,9 @@ def collect_mobile_window(
     key = json.dumps(["mobile-analysis-v1", sensor_id, start.isoformat(), end.isoformat()])
 
     with closing(connect_history_database(db_path)) as db:
+        with db:
+            db.execute("BEGIN IMMEDIATE")
+            bind_policy(db)
         # The existing assessment table stores both modes and retains first decisions.
         prepare_storage(db)
         prepare_quality_storage(db)
@@ -90,7 +96,9 @@ def collect_mobile_window(
         )
 
     def store_assessments(db, page_number, rows):
+        require_policy(db)
         evaluated_at = utc(clock())
+        zero_rules = read_registered_zero_rules(db, "direct", "mobile")
         (stamp,) = db.execute(
             "SELECT last_mobile_at FROM mobile_history_windows WHERE window_key=?", (key,),
         ).fetchone()
@@ -98,6 +106,7 @@ def collect_mobile_window(
         for index, row in enumerate(rows):
             row_sensor, mode, measured, errors = first_assessment(
                 db, row, key, page_number, index, evaluated_at,
+                zero_rules=zero_rules,
             )
             if row_sensor != sensor_id or mode != "mobile" or not measured or json.loads(errors):
                 continue
@@ -111,6 +120,7 @@ def collect_mobile_window(
 
     def unavailable(message, retry_after_seconds=None):
         with closing(connect_history_database(db_path)) as db, db:
+            require_policy(db)
             db.execute(
                 """UPDATE mobile_history_windows SET failed_at=?, error=?
                    WHERE window_key=? AND checked_at IS NULL""",
@@ -138,12 +148,15 @@ def collect_mobile_window(
 
     checked_at = utc(clock())
     with closing(connect_history_database(db_path)) as db, db:
+        require_policy(db)
         store_completed_quality_window(db, sensor_id, "mobile", key, checked_at)
         db.execute(
             """UPDATE mobile_history_windows SET checked_at=?, failed_at=NULL, error=NULL
                WHERE window_key=?""",
             (checked_at.isoformat(), key),
         )
+        enqueue_analysis_recheck(db, sensor_id=sensor_id, kind="MOBILE_HISTORY",
+                                 event_key=key, requested_at=checked_at)
         (stamp,) = db.execute(
             "SELECT last_mobile_at FROM mobile_history_windows WHERE window_key=?", (key,),
         ).fetchone()
@@ -162,6 +175,6 @@ def collect_mobile_batch(
     clock: Callable[[], datetime] = lambda: datetime.now(timezone.utc),
 ) -> HistoryBatchResult[MobileHistoryResult]:
     return collect_history_batch(
-        db_path, client, collect_window=collect_mobile_window,
+        db_path, client, collect_window=collect_mobile_window, mode="mobile",
         start=start, end=end, sensors=sensors, clock=clock,
     )

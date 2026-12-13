@@ -2,24 +2,28 @@
 
 import json
 import sqlite3
+
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+
+from analysis_policy import SETTINGS, require_policy
 
 from direct_history_pipeline import saved_result, utc
 from direct_status import DirectReason
 from field_ble_quality_store import (
     BleCheckpointIncompatible, observation_rows, read_field_ble_checkpoint,
 )
+from known_sensor_issues import read_registered_zero_rules
 from sensor_analysis.history import SENSORS, canonical_sensor
 from sensor_analysis.ble_timestamp import (
     BleMeasurementTime, aware_timestamp, latest_evidence, measurement_time_evidence,
 )
 from sensor_analysis.quality import QualityReason
+from sensor_analysis.negative_evidence import read_verified_negatives
 from sensor_analysis.ble_quality import BleQualityReplay, assess_ble_quality, replay_ble_quality
 
 ANALYSIS_RULE_VERSION = "v2026-11-22"
-STRICT_NEGATIVE_MS = 75_000
 
 
 def managed_sensors(sensors):
@@ -32,6 +36,10 @@ def managed_sensors(sensors):
     if not result:
         raise ValueError("Select at least one sensor.")
     return tuple(result)
+
+
+# Preserve the legacy base version used by the approved defaults.
+ANALYSIS_RULE_VERSION = SETTINGS.rule_version(ANALYSIS_RULE_VERSION)
 
 
 def has_table(db: sqlite3.Connection, table: str) -> bool:
@@ -51,6 +59,7 @@ class DirectSnapshot:
     failed_at: datetime | None = None
     unavailable_reason: str | None = "HISTORY_NOT_CHECKED"
     window_has_measurement: bool | None = None
+    confirmed_age: timedelta | None = None
 
 
 def read_direct_snapshots(
@@ -61,10 +70,23 @@ def read_direct_snapshots(
     max_sync_lag: timedelta | None = None,
 ) -> dict[str, DirectSnapshot]:
     """Return last confirmed Direct reasons alongside the newest sync outcome."""
+    require_policy(db)
     ids = managed_sensors(sensors)
     as_of = utc(as_of)
     result = {sensor: DirectSnapshot(sensor) for sensor in ids}
+    # A held batch did not contact these sensors. A later completed window
+    # supersedes a hold even when it came from a compacted or retried job.
+    deferred = {}
+    if has_table(db, "direct_history_deferrals"):
+        deferred = dict(db.execute(
+            """SELECT sensor, MAX(end_at) FROM direct_history_deferrals
+               WHERE end_at<=? AND deferred_at<=? GROUP BY sensor""",
+            (as_of.isoformat(), as_of.isoformat()),
+        ))
     if not has_table(db, "direct_history_windows"):
+        for sensor in ids:
+            if sensor in deferred:
+                result[sensor] = DirectSnapshot(sensor, unavailable_reason="HISTORY_DEFERRED")
         return result
     has_table_failures = has_table(db, "direct_history_failures")
 
@@ -95,7 +117,12 @@ def read_direct_snapshots(
             as_of - datetime.fromisoformat(success[3]) > max_sync_lag
         )
         unavailable_reason = None
-        if failure_is_latest:
+        held_until = deferred.get(sensor)
+        if (held_until is not None and (success is None or held_until > success[3])
+                and (failed is None or held_until > failed[2])):
+            unavailable_reason = "HISTORY_DEFERRED"
+            failure_is_latest = False
+        elif failure_is_latest:
             unavailable_reason = failed[1]
         elif confirmed is None:
             unavailable_reason = "HISTORY_NOT_CHECKED"
@@ -124,6 +151,7 @@ def read_direct_snapshots(
             datetime.fromisoformat(failed[0]) if failure_is_latest else None,
             unavailable_reason,
             success[0] is not None if success is not None else None,
+            confirmed.status.age if confirmed else None,
         )
     return result
 
@@ -139,37 +167,71 @@ class FieldEvidence:
     ble_quality: BleQualityReplay | None = None
     ble_checkpoint_at: datetime | None = None
     ble_checkpoint_error: str | None = None
+    # Same admitted negative inputs as the existing classifier; no user identity
+    # or final reward state in this analysis-only summary.
+    negative_count: int = 0
+    last_negative_performed_at: datetime | None = None
+    last_negative_confirmed_at: datetime | None = None
+    negative_proof: dict | None = None
 
     @property
     def ble_data_reason(self) -> str | None:
         return self.ble_measurement.reason if self.ble_measurement else None
 
 
-def negative_reason(records, after: datetime | None) -> str | None:
-    """Replay finalized negatives to retain a promotion after its 24-hour window."""
+def _negative_indices(records, after):
+    """Return the first independent pair, or one verified single after recovery."""
     accepted = []
-    single = False
-    for user, performed_at, confirmed_at in records:
-        if after is not None and performed_at <= after:
+    latest = None
+    for index, (user, performed, confirmed) in enumerate(records):
+        if after is not None and performed <= after:
             continue
-        cutoff = confirmed_at - timedelta(hours=24)
+        latest = index
+        cutoff = confirmed - timedelta(seconds=SETTINGS.negative_window_seconds)
         accepted = [event for event in accepted if event[1] > cutoff]
-        if performed_at > cutoff:
-            if any(
-                user != other_user or abs(performed_at - earlier) >= timedelta(hours=6)
-                for other_user, earlier in accepted
-            ):
-                return "BLE_NO_OBSERVATION_REPEATED"
-            accepted.append((user, performed_at))
-        # A delayed but valid single negative can activate a single reason.
-        single = True
-    return "BLE_NO_OBSERVATION_SINGLE" if single else None
+        if performed > cutoff:
+            for other, earlier, prior in accepted:
+                if user != other or abs(performed - earlier) >= timedelta(seconds=SETTINGS.negative_independent_seconds):
+                    return prior, index
+            accepted.append((user, performed, index))
+    return () if latest is None else (latest,)
+
+
+def _negative_code(indices):
+    return (None, "BLE_NO_OBSERVATION_SINGLE", "BLE_NO_OBSERVATION_REPEATED")[len(indices)]
+
+
+def negative_reason(records, after: datetime | None) -> str | None:
+    """Replay verified/stored negatives to retain promotion after its 24-hour window."""
+    return _negative_code(_negative_indices(records, after))
+
+
+def _negative_summary(records):
+    indices = _negative_indices(((r.user_id, r.performed_at, r.verified_at) for r in records), None)
+    if not indices:
+        return None, None
+    selected = [records[i] for i in indices]
+    # Only the protected history receives the session references. No user IDs.
+    proof = {"source_refs": "VERIFIED_SESSION_PROOF", "last_verified_session_id": records[-1].session_id,
+             "sessions": [{
+        "session_id": event.session_id, "performed_at": event.performed_at.isoformat(),
+        "stored_at": event.stored_at.isoformat(), "verified_at": event.verified_at.isoformat(),
+        "qualified_scan_ms": event.qualified_scan_ms, "required_scan_ms": event.required_scan_ms,
+    } for event in selected]}
+    if len(selected) == 2:
+        first, second = selected
+        proof["independence"] = {
+            "different_users": first.user_id != second.user_id,
+            "actual_interval_ms": abs(first.performed_at - second.performed_at) // timedelta(milliseconds=1),
+        }
+    return _negative_code(indices), proof
 
 
 def read_field_evidence(
     db: sqlite3.Connection, *, as_of: datetime, sensors=SENSORS,
 ) -> dict[str, FieldEvidence]:
     """Read qualified observation A and finalized completion B independently."""
+    require_policy(db)
     ids = managed_sensors(sensors)
     as_of = utc(as_of)
     completed: dict[str, datetime] = {}
@@ -199,27 +261,18 @@ def read_field_evidence(
             completed[sensor] = utc(datetime.fromisoformat(stamp))
 
         if checkpoint_error is None:
-            for sensor, user, anchor, offset, stamp in db.execute(
-                f"""SELECT sensor_id, user_id,
-                           json_extract(snapshot, '$.completion.submission.activeAnchorAt'),
-                           json_extract(snapshot, '$.completion.submission.conditionMetOffsetMs'),
-                           json_extract(snapshot, '$.completion.completedAt') AS completed_at
-                    FROM attempts WHERE status='COMPLETED' AND sensor_id IN ({placeholders})
-                      AND completed_at <= ?
-                      AND json_extract(snapshot, '$.completion.verifiedAt') IS NOT NULL
-                      AND json_extract(snapshot, '$.completion.storedAt') IS NOT NULL
-                      AND json_extract(snapshot, '$.completion.submission.outcomeClaim')='NEGATIVE_COMPLETE'
-                      AND json_extract(snapshot, '$.completion.submission.qualifiedNegativeScanMs') >= ?
-                    ORDER BY completed_at, session_id""",
-                (*ids, ble_as_of.isoformat(timespec="microseconds"), STRICT_NEGATIVE_MS),
-            ):
-                performed_at = utc(datetime.fromisoformat(anchor)) + timedelta(milliseconds=offset)
-                confirmed_at = utc(datetime.fromisoformat(stamp))
-                if performed_at <= confirmed_at:
-                    negatives[sensor].append((user, performed_at, confirmed_at))
+            # Event A becomes available upon server verification/storage, not
+            # final reward. Use the same cutoff as positive BLE checkpoint
+            # evidence to avoid mixing a newer negative with an older positive.
+            # A known contradiction immediately invalidates the old proof.
+            # New negatives still wait for a coherent positive BLE checkpoint.
+            for evidence in read_verified_negatives(db, sensors=ids, as_of=as_of):
+                if evidence.verified_at <= ble_as_of:
+                    negatives[evidence.sensor_id].append(evidence)
 
             if checkpoint is None:
-                for sensor, session, payload, binding in observation_rows(db, ids):
+                zero_rules = read_registered_zero_rules(db, "ble")
+                for sensor, session, payload, binding, verified_at in observation_rows(db, ids):
                     event = json.loads(payload)
                     observed_at = aware_timestamp(event.get("observedAt"))
                     if observed_at is None or observed_at > as_of:
@@ -230,30 +283,34 @@ def read_field_evidence(
                     # A parsed/valid measurement is separate from target presence:
                     # invalid timestamp or packet never cancels actual observation.
                     bound = json.loads(binding) if binding is not None else None
-                    evidence = measurement_time_evidence(event, bound, session)
-                    assessed = assess_ble_quality(event, bound, session)
+                    evidence = measurement_time_evidence(event, bound, session, verified_at=verified_at)
+                    assessed = assess_ble_quality(event, bound, session, verified_at=verified_at,
+                                                  zero_rules=zero_rules)
                     if assessed is not None:
                         ble_quality_rows[sensor].append(assessed)
                     if evidence is not None:
                         ble_measurements[sensor] = latest_evidence(ble_measurements.get(sensor), evidence)
 
-    return {
-        sensor: FieldEvidence(
-            checkpoint.sensors[sensor].observed_at if checkpoint else observed.get(sensor),
-            completed.get(sensor),
-            (as_of - completed[sensor]) // timedelta(milliseconds=1)
-            if sensor in completed else None,
-            sensor not in completed,
-            None if checkpoint_error else negative_reason(
-                negatives[sensor], checkpoint.sensors[sensor].observed_at if checkpoint else observed.get(sensor)),
+    result = {}
+    for sensor in ids:
+        after = checkpoint.sensors[sensor].observed_at if checkpoint else observed.get(sensor)
+        current = [event for event in negatives[sensor] if after is None or event.performed_at > after]
+        code, proof = _negative_summary(current)
+        result[sensor] = FieldEvidence(
+            after, completed.get(sensor),
+            (as_of - completed[sensor]) // timedelta(milliseconds=1) if sensor in completed else None,
+            sensor not in completed, code,
             checkpoint.sensors[sensor].measurement if checkpoint else ble_measurements.get(sensor),
             None if checkpoint_error else (checkpoint.sensors[sensor].quality if checkpoint else replay_ble_quality(
                 ble_quality_rows[sensor], as_of=as_of)),
             checkpoint.refreshed_at if checkpoint else None,
             checkpoint_error,
+            len(current),
+            max((event.performed_at for event in current), default=None),
+            max((event.verified_at for event in current), default=None),
+            proof,
         )
-        for sensor in ids
-    }
+    return result
 
 
 def summarize_confirmed_reasons(

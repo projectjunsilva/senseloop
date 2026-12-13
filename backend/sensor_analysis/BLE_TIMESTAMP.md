@@ -7,8 +7,10 @@
   신뢰하지 않고 서버의 세션 센서 바인딩 및 원본 BASE64 광고의 0x181A Service Data에서
   측정 timestamp를 확인한다. GENERAL(8바이트, 부호 모호성 제외)과 OPENSRC(13바이트 이상)
   의 timestamp 위치는 기존 Backend/Android 계약과 동일하다. raw decode 실패,
-  timestamp 불일치·미확인·미래는 측정 시간 근거에서 제외한다. upstream Backend는
-  measuredAt > observedAt를 거절하므로 이번 PR은 그 검증을 변경하지 않는다.
+  timestamp 불일치·미확인 또는 최초 서버 검증 시각보다 30초를 초과해 앞선 값은
+  측정 시간 근거에서 제외한다(기능3 FR-46). 검증 시각은 서버가 보관한
+  `observation_audit.verified_at`을 사용한다. 이 기록이 없으면 기존대로
+  `observedAt`까지 인정한다. 측정 시각 오류로 광고 관측을 취소하지 않는다.
 - 노후는 유효하게 해석된 measuredAt과 실제 observedAt의 차이가 **3600초 이상**인 경우다.
   `BLE_DATA_STALE` 단독은 주의/재확인 중간이다. 나중에 관리자 화면을 조회한 시간,
   업로드 재전송 시각, 미션 완료시각으로 측정 age를 다시 계산하지 않는다.

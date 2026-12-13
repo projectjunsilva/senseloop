@@ -114,6 +114,10 @@
                 android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="12dp"
                 android:fontFamily="sans-serif" android:gravity="center" android:textSize="13sp" android:visibility="gone" />
 
+            <TextView android:id="@+id/txtRewardDetails" style="@style/WoodBody"
+                android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp"
+                android:gravity="center" android:lineSpacingExtra="2dp" />
+
             <Space android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
                 android:minHeight="12dp" />
 

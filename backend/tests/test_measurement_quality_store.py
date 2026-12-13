@@ -185,21 +185,24 @@ class QualityStoreTest(unittest.TestCase):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = time(1)
-            response = endpoint(sensor=SENSOR, need="HIGH", _=None)
+            response = endpoint(sensor=SENSOR, panel="quality", need="HIGH", _=None)
         self.assertEqual(200, response.status_code)
         html = response.body.decode()
         self.assertIn("점검 후보", html)
         self.assertIn("Direct · 온도 · 지속 측정 오류", html)
         self.assertIn("측정 품질 판정 및 이력", html)
         self.assertIn("최근 품질 상태 변경 이력", html)
-        self.assertIn("현장 BLE 품질 근거 부족", html)
+        with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
+            clock.now.return_value = time(1)
+            overview = endpoint(sensor=SENSOR, need="HIGH", _=None).body.decode()
+        self.assertIn("현장 BLE 품질 근거 부족", overview)
         self.assertIn("센서 1대", html)
         self.assertIn("센서 읽기 실패", html)
         self.assertEqual(2, len(self.events()))  # Admin view did not append events.
         self.collect(0, 4, Source(([reading(n) for n in (1, 2, 3)], None)))
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = time(5)
-            recovered = endpoint(sensor=SENSOR, need="ALL", _=None).body.decode()
+            recovered = endpoint(sensor=SENSOR, panel="quality", need="ALL", _=None).body.decode()
         self.assertIn("확인된 활성 품질 사유 없음", recovered)
         self.assertIn("해제", recovered)
         self.assertNotIn('class="state inspection_candidate"', recovered)
@@ -247,11 +250,12 @@ class QualityStoreTest(unittest.TestCase):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = time(1)
-            html = endpoint(sensor=SENSOR, need="ALL", _=None).body.decode()
+            html = endpoint(sensor=SENSOR, panel="quality", need="ALL", _=None).body.decode()
         self.assertFalse(self.path.exists())
         self.assertIn("판정 보류", html)
-        self.assertIn("Direct 품질 근거 부족", html)
-        self.assertIn("Mobile 품질 근거 부족", html)
+        overview = endpoint(sensor=SENSOR, _=None).body.decode()
+        self.assertIn("Direct 품질 근거 부족", overview)
+        self.assertIn("Mobile 품질 근거 부족", overview)
         self.assertIn("품질 판정 이력 미확인", html)
 
     def test_legacy_replay_restores_cleared_state_and_history_once_for_both_paths(self):
@@ -310,7 +314,7 @@ class QualityStoreTest(unittest.TestCase):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = time(8)
-            html = endpoint(sensor=SENSOR, need="ALL", _=None).body.decode()
+            html = endpoint(sensor=SENSOR, panel="quality", need="ALL", _=None).body.decode()
         self.assertIn("확인된 활성 품질 사유 없음 · 정보 부족과 구분", html)
         for path in ("Direct", "Mobile"):
             label = f"<td>{path} · 온도 · 지속 측정 오류</td>"

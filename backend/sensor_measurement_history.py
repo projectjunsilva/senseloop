@@ -5,9 +5,11 @@ import sqlite3
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 
+from analysis_policy import SETTINGS, require_policy
 from direct_history_pipeline import utc
+from history_page_payload import page_members
 from sensor_analysis.history import (
-    Field, HistoryRow, canonical_sensor, history_row_fingerprint, nearest_direct, number,
+    Field, HistoryRow, canonical_sensor, nearest_direct, number,
 )
 from sensor_read_model import has_table
 
@@ -19,6 +21,7 @@ class MeasurementHistory:
     confirmed: tuple[tuple[datetime, datetime], ...]
     measurements: tuple[HistoryRow, ...]
     mode: str = "direct"
+    checked_at: datetime | None = None
 
     @property
     def missing_ranges(self) -> tuple[tuple[datetime, datetime], ...]:
@@ -50,15 +53,18 @@ def stored_field(payload: str) -> Field:
 
 def read_measurement_history(
     db: sqlite3.Connection, sensor: str, *, mode: str, as_of: datetime,
+    start: datetime | None = None, end: datetime | None = None,
 ) -> MeasurementHistory:
+    require_policy(db)
     sensor = canonical_sensor(sensor)
     if sensor is None:
         raise ValueError("Unmanaged sensor.")
     table = {"direct": "direct_history_windows", "mobile": "mobile_history_windows"}.get(mode)
     if table is None:
         raise ValueError("Invalid history mode.")
-    end = utc(as_of)
-    start = end - timedelta(days=1)
+    as_of = utc(as_of)
+    end = utc(end) if end is not None else as_of
+    start = utc(start) if start is not None else end - timedelta(days=1)
     if not all(has_table(db, table) for table in (
         table, "history_sync_pages", "direct_history_assessments",
     )):
@@ -71,16 +77,17 @@ def read_measurement_history(
            WHERE sensor=? AND mode=? AND evaluated_at<=?
              AND ((measured_at>=? AND measured_at<?)
                   OR (input_errors<>'[]' AND evaluated_at>=?))""",
-        (sensor, mode, end.isoformat(), start.isoformat(), end.isoformat(), start.isoformat()),
+        (sensor, mode, as_of.isoformat(), start.isoformat(), end.isoformat(), start.isoformat()),
     ):
         candidates[fingerprint] = HistoryRow(
             {}, sensor, mode,
             datetime.fromisoformat(measured) if measured else None,
             datetime.fromisoformat(checked), tuple(json.loads(errors)),
-            stored_field(temp), stored_field(gas), kind, version,
+            stored_field(temp), stored_field(gas), kind, version, source_fingerprint=fingerprint,
         )
 
     covered = []
+    checked_times = []
     selected = {}
     for key, window_end, checked_at in db.execute(
         f"""SELECT window_key, end_at, checked_at FROM {table}
@@ -106,8 +113,12 @@ def read_measurement_history(
             complete_pages = complete_pages and page_count == page and final_page is None
             if cursor is None:
                 final_page = page
-            for raw in json.loads(payload):
-                fingerprint = history_row_fingerprint(raw)
+            try:
+                _, members = page_members(payload)
+            except (ValueError, TypeError, RecursionError):
+                complete_pages = False
+                continue
+            for fingerprint, raw in members.items():
                 item = candidates.get(fingerprint)
                 if item is None:
                     continue
@@ -116,13 +127,14 @@ def read_measurement_history(
                     bool(item.input_errors) and start <= item.evaluated_at <= end
                     and (item.measured_at is None or "FUTURE_TIMESTAMP" in item.input_errors)
                 )
-                if in_window or time_error:
-                    selected[fingerprint] = replace(item, raw=raw)
+                if (in_window or time_error) and (raw is not None or fingerprint not in selected):
+                    selected[fingerprint] = replace(item, raw=raw or {})
         if (
-            checked_at is not None and datetime.fromisoformat(checked_at) <= end
+            checked_at is not None and datetime.fromisoformat(checked_at) <= as_of
             and complete_pages and page_count > 0 and final_page == page_count
         ):
             covered.append((left, right))
+            checked_times.append(datetime.fromisoformat(checked_at))
 
     # Repeated raw records have a single fingerprint. Do not join or synthesize measurements.
     rows = tuple(sorted(
@@ -131,7 +143,7 @@ def read_measurement_history(
             item.evaluated_at,
         ),
     ))
-    return MeasurementHistory(start, end, merge_ranges(covered), rows, mode)
+    return MeasurementHistory(start, end, merge_ranges(covered), rows, mode, max(checked_times, default=None))
 
 
 def read_direct_measurement_history(
@@ -160,7 +172,7 @@ def nearest_gas_reference(mobile: HistoryRow, direct: MeasurementHistory) -> His
     candidates = (
         row for row in direct.measurements
         if row.sensor == mobile.sensor and row.mode == "direct" and valid_gas(row)
-        and abs(row.measured_at - mobile.measured_at) <= timedelta(seconds=60)
+        and abs(row.measured_at - mobile.measured_at) <= timedelta(seconds=SETTINGS.comparison_tolerance_seconds)
     )
     return min(
         candidates, key=lambda row: (abs(row.measured_at - mobile.measured_at), row.measured_at),
@@ -188,7 +200,8 @@ def compare_latest_measurements(
         closest = nearest_direct(latest, direct.measurements, metric)
         if closest is None:
             reference = nearest_gas_reference(latest, direct) if metric != "TEMP" else None
-            reason = "NO_VALID_DIRECT_WITHIN_60_SECONDS"
+            reason = ("NO_VALID_DIRECT_WITHIN_60_SECONDS" if SETTINGS.comparison_tolerance_seconds == 60
+                      else "NO_VALID_DIRECT_WITHIN_CONFIGURED_WINDOW")
             if reference is not None:
                 reason = (
                     "DIRECT_GAS_KIND_UNCONFIRMED" if reference.gas_kind == "UNKNOWN"

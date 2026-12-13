@@ -13,11 +13,12 @@ from decimal import Decimal
 from itertools import groupby
 from typing import Iterable
 
-from sensor_analysis.history import HistoryRow, SENSORS, history_row_fingerprint
+from analysis_policy import SETTINGS
+from sensor_analysis.history import HistoryRow, SENSORS
 
-RULE_VERSION = "measurement-quality-2026-11-24"
-ERROR_WINDOW = timedelta(minutes=10)
-REQUIRED_SAMPLES = 3
+RULE_VERSION = SETTINGS.rule_version("measurement-quality-2026-11-24")
+ERROR_WINDOW = timedelta(seconds=SETTINGS.quality_error_window_seconds)
+REQUIRED_SAMPLES = SETTINGS.quality_required_samples
 
 
 @dataclass(frozen=True, order=True)
@@ -110,7 +111,7 @@ def _record(tracker: _Tracker, evidence: QualityEvidence) -> None:
     stamp = evidence.measured_at
     existing = tracker.samples.get(stamp)
     tracker.samples[stamp] = _merge(existing, evidence) if existing else evidence
-    # Only the three latest distinct timestamps can affect the next decision.
+    # Only the required latest distinct timestamps can affect the next decision.
     if len(tracker.samples) > REQUIRED_SAMPLES:
         del tracker.samples[min(tracker.samples)]
 
@@ -181,7 +182,7 @@ def evaluate_measurement_quality(
     as_of = _utc(as_of)
     ordered = sorted(
         (row for row in rows if _utc(row.evaluated_at) <= as_of),
-        key=lambda row: (_utc(row.evaluated_at), history_row_fingerprint(row.raw)),
+        key=lambda row: (_utc(row.evaluated_at), row.fingerprint),
     )
     # Field BLE is a reconstructed view of all stored observations as of
     # this query. An independently measured timestamp with contradictory
@@ -228,7 +229,7 @@ def evaluate_measurement_quality(
         for row in batch:
             if row.sensor not in SENSORS or row.mode not in ("direct", "mobile", "ble"):
                 continue
-            fingerprint = history_row_fingerprint(row.raw)
+            fingerprint = row.fingerprint
             if fingerprint in seen:
                 continue
             seen.add(fingerprint)
