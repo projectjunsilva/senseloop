@@ -37,7 +37,6 @@ from admin_reason_history import parse_history_query, render_admin_reason_histor
 
 basic = HTTPBasic(auto_error=False, realm="SenseLoop Admin")
 template = Template(Path(__file__).with_name("admin_sensors.html").read_text(encoding="utf-8"))
-CAMPUS = Path(__file__).with_name("admin_campus.svg").read_text(encoding="utf-8")
 LEVEL_NAMES = {"LOW": "낮음", "MEDIUM": "중간", "HIGH": "높음", None: "미산출"}
 STATE_NAMES = {"NORMAL": "정상", "CAUTION": "주의", "INSPECTION_CANDIDATE": "점검 후보", "PENDING": "판정 보류"}
 DETAIL_PANELS = {
@@ -87,6 +86,11 @@ def require_admin(credentials: HTTPBasicCredentials | None = Depends(basic)) -> 
 
 def display_time(stamp: datetime | None, empty: str = "미확인") -> str:
     return stamp.astimezone(KST).strftime("%Y-%m-%d %H:%M:%S") if stamp else empty
+
+
+def cell_time(stamp: datetime | None) -> str:
+    """List cells show a missing time in a lighter colour so recorded times stand out."""
+    return display_time(stamp) if stamp else '<span class="none">미확인</span>'
 
 
 def display_reason(reason: str) -> str:
@@ -282,6 +286,24 @@ def render_state_counts(rows):
         f'<li class="count {key.lower()}">{STATE_NAMES[key]} <strong>{counts[key]}대</strong></li>'
         for key in ("INSPECTION_CANDIDATE", "CAUTION", "PENDING", "NORMAL")
     )
+
+
+def render_state_stats(states):
+    """Whole-campus counts; each links to the list filtered to that state."""
+    counts = Counter(states)
+    return "".join(
+        f'<li class="{key.lower()}"><a href="/admin/?state={key}#sensor-list"'
+        f' aria-label="{STATE_NAMES[key]} {counts[key]}대 목록 보기">'
+        f'<span class="stat-label">{STATE_NAMES[key]}</span>'
+        f'<b>{counts[key]}<small>대</small></b></a></li>'
+        for key in ("INSPECTION_CANDIDATE", "CAUTION", "PENDING", "NORMAL")
+    )
+
+
+def render_high_link(high_count):
+    calm = "" if high_count else " calm"
+    return (f'<a class="alert-link{calm}" href="/admin/?need=HIGH&amp;sort=need#sensor-list">'
+            f'재확인 높음 <strong>{high_count}대</strong></a>')
 
 
 def render_pager(rows, selected, query):
@@ -503,6 +525,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             navigation["rh_days"] = rh_days
         sensor_query = navigation if selected else query
         listed: list[SensorListRow] = []
+        all_states: list[str] = []
         high_count = 0
         selected_detail = ""
         for sensor_id, status in direct.items():
@@ -512,6 +535,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             quality_reasons = assessment.quality_reasons
             missing = [item.label for item in assessment.missing]
             state, level = assessment.state, assessment.need
+            all_states.append(state)
             if level == "HIGH":
                 high_count += 1
             labels = [display_reason(reason) for reason in (status.reported_reason, field.ble_reason, field.ble_data_reason) if reason]
@@ -569,10 +593,11 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 f'<td><span class="compact-label" aria-hidden="true">활성 사유</span>{findings}{ble_note}{pending_note}</td>'
                 '<td><span class="compact-label" aria-hidden="true">Direct 측정</span>'
                 f'<strong>{escape(map_direct[0])}</strong><small>Map · {escape(map_direct[1])}</small>'
-                f'<small class="{sync_class}">History · {display_time(status.last_direct_at)} · {direct_sync}</small></td>'
-                f'<td><span class="compact-label" aria-hidden="true">최근 적격 BLE 관측</span>{ble_observed}</td>'
+                f'<small class="{sync_class}">History · {cell_time(status.last_direct_at)} · {direct_sync}</small></td>'
+                '<td><span class="compact-label" aria-hidden="true">최근 적격 BLE 관측</span>'
+                f'{ble_observed if field.ble_checkpoint_error else cell_time(field.last_ble_observed_at)}</td>'
                 '<td><span class="compact-label" aria-hidden="true">마지막 미션 최종 완료</span>'
-                f'{last_completed}<small>현장 공백: {gap_label}</small></td></tr>'
+                f'{cell_time(field.last_completed_at)}<small>현장 공백: {gap_label}</small></td></tr>'
             )
 
             if matches_filters(row, **filters):
@@ -607,8 +632,9 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                     if isinstance(_, str) else ""
                 ),
                 page_class="with-detail" if selected else "overview-page",
-                campus="" if selected else CAMPUS,
-                high_count=high_count,
+                high_link=render_high_link(high_count),
+                attention_count=sum(state in ("INSPECTION_CANDIDATE", "CAUTION") for state in all_states),
+                state_stats=render_state_stats(all_states),
                 board=render_board(listed, sensor_query, selected),
                 pager=render_pager(ordered, selected, navigation),
                 applied=render_applied(dict(navigation, sensor=selected) if selected else query),
