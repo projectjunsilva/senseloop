@@ -21,6 +21,7 @@ from deploy import oci_field_test as field
 PREVIOUS_RELEASES = {
     "c05809b765687c0fab60980fafdf8a3c4a553dbc",
     "8cf8d0f722109c274a1c9a12bca367576c6467c6",
+    "872c8de0d7f42845bdefda84b35c3c301325fdbc",
 }
 HELPER_HASHES = {
     "8155475e242cf9f3cfe6c9f6ce3bae4326b8d797387f1e959f050588b7285541",

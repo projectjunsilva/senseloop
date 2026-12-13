@@ -19,6 +19,10 @@ class HistoryDatabaseUnavailable(RuntimeError):
     """A guarded target could not be opened; fail the worker, not the sensor."""
 
 
+def is_database_busy(error: sqlite3.OperationalError) -> bool:
+    return (getattr(error, "sqlite_errorcode", 0) & 0xff) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+
+
 def connect_history_database(target: HistoryDatabase) -> sqlite3.Connection:
     """Allow dev DB creation by default; enforce mode=rw on every guarded open."""
     if not isinstance(target, ExistingHistoryDatabase):

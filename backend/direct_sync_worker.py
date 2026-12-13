@@ -23,7 +23,7 @@ from game_temperature import publish_temperature_basis
 from history_client import HistoryClient
 from history_database import (
     ExistingHistoryDatabase, HistoryDatabase, HistoryDatabaseUnavailable,
-    connect_history_database,
+    connect_history_database, is_database_busy,
 )
 from mobile_history_pipeline import collect_mobile_batch
 from sensor_analysis.history import SENSORS
@@ -286,6 +286,8 @@ def run_worker(args, db_path: HistoryDatabase, client: HistoryClient) -> int:
         )
         previous_tick = started
         cycle_status = "error"
+        summaries = []
+        storage_delay = 0
         try:
             if args.external_analysis:
                 metrics.data["ble"]["status"] = "external_analysis"
@@ -298,19 +300,26 @@ def run_worker(args, db_path: HistoryDatabase, client: HistoryClient) -> int:
                 if not args.external_analysis:
                     checkpoint_sensor_states(db_path, stamp)
             except sqlite3.OperationalError as exc:
-                if (getattr(exc, "sqlite_errorcode", 0) & 0xff) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                if not is_database_busy(exc):
                     raise
                 print("Game and operations refresh deferred: database busy", file=sys.stderr, flush=True)
             for report in summaries:
                 print(json.dumps(report, ensure_ascii=False), flush=True)
             cycle_status = ("no_jobs" if not summaries else
                             "complete" if all(row["complete"] for row in summaries) else "incomplete")
+        except sqlite3.OperationalError as exc:
+            if not is_database_busy(exc):
+                raise
+            cycle_status = "database_busy"
+            storage_delay = args.interval_seconds
+            retry_at = datetime.now(UTC) + interval
+            print(json.dumps({"status": cycle_status, "retryAt": retry_at.isoformat()}), flush=True)
         finally:
             metrics.finish(cycle_status)
         if args.once:
-            return int(any(not row["complete"] for row in summaries))
+            return int(cycle_status == "database_busy" or any(not row["complete"] for row in summaries))
         # A failure near the end of a batch must not cause a whole extra idle cycle.
-        delay = max(0.0, args.interval_seconds - (monotonic() - started))
+        delay = max(storage_delay, args.interval_seconds - (monotonic() - started))
         for report in summaries:
             if report["retryAt"]:
                 remaining = datetime.fromisoformat(report["retryAt"]) - datetime.now(UTC)
