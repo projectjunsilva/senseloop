@@ -1,0 +1,42 @@
+{
+  "version": 8,
+  "name": "Gaesin campus",
+  "sources": {
+    "campus": {
+      "type": "geojson",
+      "data": "asset://gaesin/campus.geojson",
+      "attribution": "© OpenStreetMap contributors"
+    }
+  },
+  "layers": [
+    {"id": "outside", "type": "background", "paint": {"background-color": "#ffffff"}},
+    {"id": "campus", "type": "fill", "source": "campus",
+      "filter": ["==", ["get", "kind"], "campus"],
+      "paint": {"fill-color": "#eef2e8", "fill-outline-color": "#c7d6bf"}},
+    {"id": "green", "type": "fill", "source": "campus",
+      "filter": ["==", ["get", "kind"], "green"],
+      "paint": {"fill-color": "#d6e7c9"}},
+    {"id": "water", "type": "fill", "source": "campus",
+      "filter": ["==", ["get", "kind"], "water"],
+      "paint": {"fill-color": "#9bd0e5"}},
+    {"id": "buildings", "type": "fill", "source": "campus",
+      "filter": ["==", ["get", "kind"], "building"],
+      "paint": {"fill-color": "#dedbd0", "fill-outline-color": "#c7c3b4"}},
+    {"id": "walkable", "type": "fill", "source": "campus",
+      "filter": ["all", ["==", ["geometry-type"], "Polygon"],
+        ["in", ["get", "kind"], ["literal", ["road", "path"]]]],
+      "paint": {"fill-color": "#fcfaf5"}},
+    {"id": "paths", "type": "line", "source": "campus",
+      "filter": ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "kind"], "path"]],
+      "layout": {"line-cap": "round", "line-join": "round"},
+      "paint": {"line-color": "#ffffff", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.8, 19, 3]}},
+    {"id": "road-border", "type": "line", "source": "campus",
+      "filter": ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "kind"], "road"]],
+      "layout": {"line-cap": "round", "line-join": "round"},
+      "paint": {"line-color": "#d6c8b0", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 1.2, 19, 8]}},
+    {"id": "roads", "type": "line", "source": "campus",
+      "filter": ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "kind"], "road"]],
+      "layout": {"line-cap": "round", "line-join": "round"},
+      "paint": {"line-color": "#fff5dc", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.8, 19, 6]}}
+  ]
+}

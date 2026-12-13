@@ -15,16 +15,14 @@
 
 이 흐름은 **실제 연구실 전송·현장 인증·보상 지급을 전혀 수행하지 않습니다.** 수치와 센서 위치는 레이아웃 확인용 예시입니다.
 
-### 탐험 지도 설정
+### 탐험 지도
 
-네이버 클라우드 Maps의 **Dynamic Map**을 활성화하고 Android 앱 패키지 `kr.ac.cbnu.senseloop`을 등록합니다.
-등록된 **Client ID**를 로컬 `~/.gradle/gradle.properties`에 `senseloopNaverMapClientId=발급받은_ID`로 넣거나
-기존 빌드 명령에 `-PsenseloopNaverMapClientId=발급받은_ID`를 추가합니다. 센서 핀은 실서버 연결 빌드(`senseloopServerUrl`)의
-추천 및 직접 고르기 응답에 포함된 설치 좌표를 사용합니다.
+MapLibre Native가 APK에 포함된 개신캠퍼스 OpenStreetMap 벡터 데이터를 렌더링합니다. 지도 인증 키나 타일 서버 연결 없이
+캠퍼스 배경을 표시합니다. 센서 핀은 실서버 연결 빌드(`senseloopServerUrl`)의 추천 및 직접 고르기 응답에 포함된 설치 좌표를 사용합니다.
 
 캠퍼스 전체가 보이는 배율을 최소 확대 단계로 설정하고 최대 단계는 19로 제한합니다.
-흰색 마스크의 경계는 [OpenStreetMap 개신캠퍼스 relation 6705106](https://www.openstreetmap.org/relation/6705106)의
-바깥 둘레를 사용합니다. [OpenStreetMap contributors · ODbL 1.0](https://www.openstreetmap.org/copyright).
+캠퍼스 지도는 [OpenStreetMap 개신캠퍼스 relation 6705106](https://www.openstreetmap.org/relation/6705106)의
+경계로 잘라 APK에 담았습니다. [데이터 출처와 라이선스](app/src/main/assets/gaesin/README.md).
 내 위치와 직선거리는 지도 화면이 앞에 보이는 동안 기기에서 표시합니다.
 
 ## 화면별 파일
