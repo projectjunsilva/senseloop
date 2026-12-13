@@ -51,13 +51,17 @@ def _evidence_html(evidence, references=None):
 
 def _table(headings, rows):
     columns = "".join(f'<th scope="col">{escape(h)}</th>' for h in headings)
-    return f'<div class="table-wrap"><table><thead><tr>{columns}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+    return (
+        '<div class="table-wrap" tabindex="0" role="region" aria-label="품질 근거 표">'
+        f'<table><thead><tr>{columns}</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+    )
 
 
 def render_quality_detail(sensor, checkpoints, events, *, ble_references=None, ble_checkpoint_error=None):
     parts = [
         '<section class="detail measurement-history" aria-labelledby="quality-title">',
-        '<h2 id="quality-title">측정 품질 판정 및 이력</h2>',
+        '<h3 id="quality-title">측정 품질 판정 및 이력</h3>',
+        '<details class="disclosure"><summary>판정 시각 및 적용 규칙</summary>',
         '<p class="muted">Research는 완료된 history 구간, 현장 BLE는 서버 저장된 ACTIVE 적격 관측을 사용합니다. '
         '미완료·무수신·시간 경과만으로 기존 오류를 해제하지 않습니다. '
         '현장 BLE 이력은 실제 관측 시각순 재구성 결과이며 체크포인트 갱신 기준으로 표시합니다.</p>',
@@ -79,7 +83,7 @@ def render_quality_detail(sensor, checkpoints, events, *, ble_references=None, b
                 detail += " · 기존 이력 일부 확보 불가"
         parts.append(f"<dt>{escape(label)}</dt><dd>{escape(detail)}</dd>")
     parts.extend([f"<dt>품질 규칙</dt><dd>{escape(RULE_VERSION)}</dd>",
-                  f"<dt>현장 BLE 전처리 규칙</dt><dd>{escape(BLE_INPUT_RULE_VERSION)}</dd>", "</dl>"])
+                  f"<dt>현장 BLE 전처리 규칙</dt><dd>{escape(BLE_INPUT_RULE_VERSION)}</dd>", "</dl></details>"])
 
     ble = checkpoints.get((sensor, "ble"))
     latest_rows = []
@@ -92,12 +96,6 @@ def render_quality_detail(sensor, checkpoints, events, *, ble_references=None, b
                 f'<td>{len(snapshot.latest)}</td>'
                 f'<td>{_evidence_html(snapshot.latest, ble_references)}</td></tr>'
             )
-    parts.append(f"<h3>현장 BLE 최근 독립 측정 (항목별 최대 {SETTINGS.quality_required_samples}건)</h3>")
-    parts.append(_table(("항목", "독립 건수", "측정 (KST) · 값 / 유효성 · 사건 ID"), latest_rows)
-                 if latest_rows else (
-                     '<p class="history-warnings">현장 BLE 근거 조회 보류 · 이전 근거는 보존됨</p>'
-                     if ble_checkpoint_error else '<p class="muted">유효 시각이 확인된 현장 측정 근거 없음</p>'))
-
     if ble_checkpoint_error:
         parts.append('<p class="history-warnings">아래 활성 사유와 변경 이력은 확인 가능한 Direct/Mobile 판정만 표시합니다. '
                      '현장 BLE 사유가 해제되었다는 뜻이 아닙니다.</p>')
@@ -110,9 +108,16 @@ def render_quality_detail(sensor, checkpoints, events, *, ble_references=None, b
             f'<td>{escape(local_time(reason.confirmed_at))}</td>'
             f'<td>{_evidence_html(reason.evidence, ble_references)}</td></tr>'
         )
-    parts.append("<h3>활성 측정 품질 사유</h3>")
+    parts.append("<h4>활성 측정 품질 사유</h4>")
     parts.append(_table(("사유", "필요도", "최초 활성 (KST)", "최근 확인 (KST)", "근거 측정 (KST) · ID"), active)
                  if active else '<p class="muted">확인된 활성 품질 사유 없음 · 정보 부족과 구분</p>')
+    parts.append('<details class="disclosure"><summary>현장 BLE 최근 독립 측정'
+                 f' (항목별 최대 {SETTINGS.quality_required_samples}건)</summary>')
+    parts.append(_table(("항목", "독립 건수", "측정 (KST) · 값 / 유효성 · 사건 ID"), latest_rows)
+                 if latest_rows else (
+                     '<p class="history-warnings">현장 BLE 근거 조회 보류 · 이전 근거는 보존됨</p>'
+                     if ble_checkpoint_error else '<p class="muted">유효 시각이 확인된 현장 측정 근거 없음</p>'))
+    parts.append("</details>")
     history = []
     for event, version in events:
         action = {"ACTIVATED": "활성", "CLEARED": "해제"}.get(event.action, event.action)
@@ -121,8 +126,8 @@ def render_quality_detail(sensor, checkpoints, events, *, ble_references=None, b
             f'<td>{escape(action)}</td><td>{escape(local_time(event.at))}</td>'
             f'<td>{_evidence_html(event.evidence, ble_references)}</td><td>{escape(version)}</td></tr>'
         )
-    parts.append("<h3>최근 품질 상태 변경 이력 (최대 20건)</h3>")
+    parts.append('<details class="disclosure"><summary>최근 품질 상태 변경 이력 (최대 20건)</summary>')
     parts.append(_table(("사유", "변경", "판정 시각 (KST)", "근거 측정 (KST) · ID", "규칙"), history)
                  if history else '<p class="muted">기록된 상태 변경 없음</p>')
-    parts.append("</section>")
+    parts.append("</details></section>")
     return "".join(parts)

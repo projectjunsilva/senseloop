@@ -11,7 +11,7 @@ from html import escape
 from urllib.parse import urlencode
 
 from admin_field_missions import aware_time, column_names, dl, local_stamp, text
-from sensor_analysis.history import history_row_fingerprint
+from history_page_payload import RETAINED_PREFIX, page_members
 from sensor_read_model import has_table
 
 STORE_VERSION = "analysis-reason-history-1"
@@ -30,6 +30,7 @@ CODES = {
 MODES = {"direct": "Direct", "mobile": "Mobile", "ble": "현장 BLE"}
 METRICS = {"TEMP": "온도", "CO2": "CO₂", "ECO2": "eCO₂", "GAS_UNKNOWN": "종류 미확정 가스",
            "TIMESTAMP": "측정 시각"}
+UNCONFIRMED_REASONS = {"LEGACY_NEGATIVE_SOURCE_UNIDENTIFIED": "기존 미수신 요약 이력 · 원세션 식별 불가 · 기존 근거 보존"}
 CERTAINTY = {"CONFIRMED": "기록상 활성", "UNCONFIRMED": "확인 보류 · 기존 근거 유지",
              "CLEARED": "종료"}
 ACTIONS = {"ACTIVATED": "활성", "IMPORTED_UNCONFIRMED": "확인 보류 상태로 기록",
@@ -39,6 +40,7 @@ CAUSES = {"PROMOTED_TO_DIRECT_STALE": "장시간 미갱신으로 승격",
           "PROMOTED_TO_REPEATED": "독립 반복 미수신으로 승격",
           "NEW_VALID_DIRECT": "새 유효 Direct 측정",
           "NEW_QUALIFIED_OBSERVATION": "새 적격 BLE 관측",
+          "NEGATIVE_RETRACTED": "상충 관측으로 인정 미수신 근거 철회",
           "NEW_FRESH_BLE_MEASUREMENT": "새 신선 BLE 측정",
           "SCOPE_QUALITY_RECOVERY": "동일 경로·항목의 정상 측정으로 회복"}
 STATE_NAMES = {"NORMAL": "정상", "CAUTION": "주의", "INSPECTION_CANDIDATE": "점검 후보",
@@ -134,6 +136,12 @@ def read_admin_reason_history(db, sensor, *, as_of, days="7", cursor=None, limit
             return {"status":"UNAVAILABLE"}
         row["initial"]=payload(row.pop("initial_json"))
         row["confirmed"]=payload(row.pop("confirmed_json"))
+        if row["certainty"] == "UNCONFIRMED":
+            latest=db.execute("""SELECT after_json FROM analysis_reason_events
+                WHERE episode_id=? AND sensor_id=? AND evaluated_at<=?
+                ORDER BY evaluated_at DESC,event_id DESC LIMIT 1""",
+                (row["episode_id"],sensor,mark[0])).fetchone()
+            row["unconfirmed_reason"]=payload(latest[0]).get("unconfirmed_reason") if latest else None
     conditions=["e.sensor_id=?","e.evaluated_at<=?"]
     values=[sensor,mark[0]]
     if since is not None:
@@ -249,6 +257,10 @@ class SourceCheck:
                 return "원세션 기록 있음"
             if not self.has("observations",("session_id","event_id")):
                 return "관측 원본 저장 구조 미확인"
+            if self.has("observation_raw_retention",("session_id","event_id")) and db.execute(
+                "SELECT 1 FROM observation_raw_retention WHERE session_id=? AND event_id=?", (session,keys[1]),
+            ).fetchone():
+                return "Raw 보존 만료 · 관측 요약 유지"
             exists=db.execute("SELECT 1 FROM observations WHERE session_id=? AND event_id=?",
                               (session,keys[1])).fetchone()
             return "관측 원본 행 있음" if exists else "참조 관측 원본 없음 · 미보존/누락 여부 미확인"
@@ -265,6 +277,12 @@ class SourceCheck:
             if not count:
                 return "참조 수집창 원본 페이지 없음 · 미보존/누락 여부 미확인"
             if lo==1 and hi==count and finals==1 and last==hi:
+                if self.has("history_sync_pages",("rows_json",)) and db.execute(
+                    """SELECT 1 FROM history_sync_pages
+                       WHERE window_key=? AND substr(rows_json,1,?)=? LIMIT 1""",
+                    (window,len(RETAINED_PREFIX),RETAINED_PREFIX),
+                ).fetchone():
+                    return "수집창 커서 연결 확인 · Raw 보존 만료"
                 return "참조 수집창 원본 페이지 연결 확인"
             return "참조 수집창 원본 페이지 일부만 확인"
         if kind=="fingerprint":
@@ -286,10 +304,9 @@ class SourceCheck:
                 return "최초 저장 원본 페이지 없음 · 미보존/누락 여부 미확인"
             if page[0] is None:
                 return "원본 페이지 크기 제한으로 확인 보류"
-            entries=json.loads(page[0])
-            if isinstance(entries,list) and any(isinstance(item,dict) and history_row_fingerprint(item)==fp
-                                                for item in entries):
-                return "최초 저장 원본 측정 확인"
+            retained, entries=page_members(page[0])
+            if fp in entries:
+                return "Raw 보존 만료 · 최초 평가 참조 유지" if retained else "최초 저장 원본 측정 확인"
             return "최초 저장 페이지에서 원본 측정 미확인"
         return "원본 참조 미확인"
 
@@ -394,6 +411,9 @@ def evidence_html(data,row,checker):
     if window is not None:
         fields.append(("완료창 원본",escape(checker.check("window",window))+
                        " · 창 페이지 기준, 개별 측정 보존 여부와 별개"))
+    if evidence.get("ghost_conflict") in ("BEFORE_REWARD", "AFTER_REWARD"):
+        fields.append(("근거 철회", "보상 확정 전" if evidence["ghost_conflict"] == "BEFORE_REWARD"
+                       else "보상 확정 후 · 기존 보상 유지"))
     if evidence.get("session_id") is not None:
         fields.append(("현장 근거",_field_ref(checker,evidence)))
     if isinstance(evidence.get("observation_ref"),dict):
@@ -442,6 +462,9 @@ def _detail(data,row,checker,title):
         items.append(("종료 사유",escape(cause)))
     if data.get("certainty")=="UNCONFIRMED":
         items.append(("판정","확인 보류 · 기존 활성 근거 보존"))
+        explanation=label(UNCONFIRMED_REASONS,data.get("unconfirmed_reason"),"")
+        if explanation:
+            items.append(("미확인 사유",escape(explanation)))
     return ('<details><summary>'+escape(title)+'</summary>'+dl(items)+
             evidence_html(data,row,checker)+'</details>')
 
@@ -486,8 +509,11 @@ def render_admin_reason_history(db,sensor,*,as_of,days="7",cursor=None,query=Non
         for row in history["active"]:
             initial=row["initial"]
             confirmed=row["confirmed"]
-            state=label(CERTAINTY,row["certainty"])
-            active.append(_row((_scope(row),escape(state),_time(row["first_detected_at"]),
+            state=escape(label(CERTAINTY,row["certainty"]))
+            reason=label(UNCONFIRMED_REASONS,row.get("unconfirmed_reason"),"")
+            if reason:
+                state+="<small>"+escape(reason)+"</small>"
+            active.append(_row((_scope(row),state,_time(row["first_detected_at"]),
                 _time(row["last_confirmed_at"]),_time(row["last_evaluated_at"]),
                 duration(row["first_detected_at"],row["last_evaluated_at"]),
                 _detail(confirmed,row,checker,"최근 확인 근거")+_detail(initial,row,checker,"최초 활성 근거"))))

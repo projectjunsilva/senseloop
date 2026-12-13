@@ -44,11 +44,14 @@ public class CoreIntegrationLogicTest {
 
     @Test
     public void pendingStartForOtherSensor_isResolvedFirst() {
-        PendingStartRegistry reg = new PendingStartRegistry(new InMemoryKeyValueStore());
-        StartAttemptRequest old = reg.prepare("sensor 07", "uuid-1", "ghost-core-v1");
+        InMemoryKeyValueStore store = new InMemoryKeyValueStore();
+        PendingStartRegistry reg = new PendingStartRegistry(store);
+        StartAttemptRequest old = reg.prepare("sensor 07", "uuid-1", "ghost-core-v1", "list-1");
         reg.onResult(old, ApiResult.httpError(408, null, null));
-        StartAttemptRequest next = reg.prepare("sensor 15", "uuid-2", "ghost-core-v1");
+        StartAttemptRequest next = new PendingStartRegistry(store)
+                .prepare("sensor 15", "uuid-2", "ghost-core-v1", "list-2");
         assertEquals("다른 센서를 눌러도 결과를 모르는 옛 요청을 먼저 같은 본문으로 보낸다", old, next);
+        assertEquals("list-1", next.listId);
     }
 
     @Test
@@ -117,7 +120,10 @@ public class CoreIntegrationLogicTest {
         receiving.processingPhase = "RECEIVING";
         receiving.receivedAt = "2026-11-22T06:10:00Z";
         assertEquals(Stage.RECEIVING, SessionStageMapper.stageOf(receiving));
-        assertEquals(Storage.UNKNOWN, SessionStageMapper.storageOf(receiving, false));
+        assertEquals(Storage.RECEIVED_PENDING, SessionStageMapper.storageOf(receiving, false));
+        assertEquals(Storage.UNKNOWN, SessionStageMapper.storageOf(receiving, true));
+        receiving.storedAt = "2026-11-22T06:10:01Z";
+        assertEquals(Storage.CONFIRMED_STORED, SessionStageMapper.storageOf(receiving, false));
 
         SessionViewDto reconcile = view("COMPLETION_PENDING");
         reconcile.reasonCode = "OBSERVATION_RECONCILIATION_PENDING";

@@ -14,7 +14,9 @@ from datetime import datetime, timezone
 
 from analysis_policy import bind_policy, require_policy
 from history_database import HistoryDatabase, connect_history_database
+from known_sensor_issues import read_registered_zero_rules
 from measurement_quality_store import _evidence_list, _json, _load_report, _stamp, _stamp_or_none
+from observation_retention import retention_table_exists
 from sensor_analysis.ble_quality import (
     BLE_INPUT_RULE_VERSION, BleQualityReplay, assess_ble_quality, replay_ble_quality,
 )
@@ -87,15 +89,24 @@ def observation_rows(db, sensors, *, only_new=False):
     if not _exists(db, "observations") or not _exists(db, "attempts"):
         return ()
     marks = ",".join("?" for _ in sensors)
-    source_id = ', o.event_id' if only_new else ''
+    audited = _exists(db, "observation_audit")
+    audit_join = ("LEFT JOIN observation_audit v ON v.session_id=o.session_id AND v.event_id=o.event_id"
+                  if audited else "")
+    sources = ", v.verified_at" if audited else ", NULL"
+    if only_new:
+        compacted = ("""EXISTS (SELECT 1 FROM observation_raw_retention r
+                        WHERE r.session_id=o.session_id AND r.event_id=o.event_id)"""
+                     if retention_table_exists(db) else "0")
+        sources += f", o.event_id, {compacted}"
     anti_join = """
       AND NOT EXISTS (
         SELECT 1 FROM field_ble_inputs AS saved
         WHERE saved.session_id=o.session_id AND saved.event_id=o.event_id
       )""" if only_new else ""
     return db.execute(f"""SELECT a.sensor_id, a.session_id, o.payload,
-                    json_extract(a.snapshot, '$.sensorBinding'){source_id}
+                    json_extract(a.snapshot, '$.sensorBinding'){sources}
                 FROM observations o JOIN attempts a ON a.session_id=o.session_id
+                {audit_join}
                 WHERE a.sensor_id IN ({marks})
                   AND o.qualification='ACTIVE_QUALIFIED' AND o.reason IS NULL
                   AND json_extract(o.payload, '$.sensorId')=a.sensor_id
@@ -138,6 +149,12 @@ def _meta(db):
             if _exists(db, table) and db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone():
                 raise BleCheckpointIncompatible(
                     "Field BLE checkpoint metadata is missing; repair required.", code="MISSING_META")
+        if retention_table_exists(db) and _exists(db, "observations") and db.execute("""
+            SELECT 1 FROM observation_raw_retention JOIN observations USING(session_id,event_id)
+            WHERE qualification='ACTIVE_QUALIFIED' AND reason IS NULL LIMIT 1
+        """).fetchone():
+            raise BleCheckpointIncompatible(
+                "Retained field BLE observations lack checkpoint metadata.", code="MISSING_META")
         return None
     if row[1] != STORE_VERSION:
         raise BleCheckpointIncompatible(
@@ -162,7 +179,7 @@ def _require_complete(db, sensors):
             "Field BLE checkpoint is incomplete; repair required.", code="INCOMPLETE")
 
 
-def _measurement(payload):
+def decode_field_ble_measurement(payload):
     if payload is None:
         return None
     item = json.loads(payload)
@@ -171,7 +188,7 @@ def _measurement(payload):
                               datetime.fromisoformat(item["measured_at"]))
 
 
-def _assessment(payload):
+def decode_field_ble_assessment(payload):
     if payload is None:
         return None
     item = json.loads(payload)
@@ -180,18 +197,23 @@ def _assessment(payload):
     return HistoryRow(item["raw"], item["sensor"], item["mode"],
                       _stamp_or_none(item["measured_at"]), datetime.fromisoformat(item["evaluated_at"]),
                       tuple(item["input_errors"]), field(item["temperature"]), field(item["gas"]),
-                      item["gas_kind"], item["rule_version"])
+                      item["gas_kind"], item["rule_version"],
+                      humidity=field(item["humidity"]) if item.get("humidity") else None,
+                      source_fingerprint=item.get("source_fingerprint"))
 
 
-def _input(sensor, session, payload, binding, source_id, as_of):
+def _input(sensor, session, payload, binding, verified_at, source_id, compacted, as_of, zero_rules):
+    if compacted:
+        raise BleCheckpointIncompatible(
+            "A retained field BLE input is missing its assessment ledger.", code="INCOMPLETE")
     event = json.loads(payload)
     observed = aware_timestamp(event.get("observedAt"))
     event_id = event.get("eventId")
     if observed is None or observed > as_of or not isinstance(event_id, str) or not event_id or event_id != source_id:
         return None
     bound = json.loads(binding) if binding is not None else None
-    stamp = measurement_time_evidence(event, bound, session)
-    assessed = assess_ble_quality(event, bound, session)
+    stamp = measurement_time_evidence(event, bound, session, verified_at=verified_at)
+    assessed = assess_ble_quality(event, bound, session, verified_at=verified_at, zero_rules=zero_rules)
     return (session, event_id, sensor, _stamp(observed),
             _json(asdict(stamp)) if stamp else None,
             _json(asdict(assessed)) if assessed else None)
@@ -206,9 +228,9 @@ def _rebuild(rows, as_of):
         if at > as_of:
             continue
         observed = at if observed is None else max(observed, at)
-        measurement = latest_evidence(measurement, _measurement(stamp))
+        measurement = latest_evidence(measurement, decode_field_ble_measurement(stamp))
         if assessed is not None:
-            assessments.append(_assessment(assessed))
+            assessments.append(decode_field_ble_assessment(assessed))
     return StoredFieldBle(observed, measurement, replay_ble_quality(assessments, as_of=as_of))
 
 
@@ -310,6 +332,7 @@ def refresh_field_ble_checkpoints(db_path: HistoryDatabase, *, as_of=None) -> Re
             if previous and as_of < previous[1]:
                 return RefreshResult(0, 0, previous[1])
             raw_new = list(observation_rows(db, SENSORS, only_new=True))
+            zero_rules = read_registered_zero_rules(db, "ble") if raw_new else {}
             # Decode later, outside the read transaction. Candidate sensors
             # may have future or invalid observations; such rows aren't imported.
             dirty = set(SENSORS if previous is None else (row[0] for row in raw_new))
@@ -326,7 +349,7 @@ def refresh_field_ble_checkpoints(db_path: HistoryDatabase, *, as_of=None) -> Re
         try:
             new_rows = []
             for raw in raw_new:
-                item = _input(*raw, as_of)
+                item = _input(*raw, as_of, zero_rules)
                 if item is not None:
                     new_rows.append(item)
                     archives[item[2]].append(item)
@@ -384,7 +407,7 @@ def read_field_ble_checkpoint(db, *, as_of, sensors=SENSORS):
                 "Field BLE checkpoint ledger is incomplete; repair required.", code="INCOMPLETE")
         marks = ",".join("?" for _ in sensors)
         result = {
-            sensor: StoredFieldBle(_stamp_or_none(observed), _measurement(measurement), _load_quality(quality))
+            sensor: StoredFieldBle(_stamp_or_none(observed), decode_field_ble_measurement(measurement), _load_quality(quality))
             for sensor, observed, measurement, quality in db.execute(f"""SELECT sensor,observed_at,
                 measurement_json,quality_json FROM field_ble_checkpoints WHERE sensor IN ({marks})""",
                 sensors)

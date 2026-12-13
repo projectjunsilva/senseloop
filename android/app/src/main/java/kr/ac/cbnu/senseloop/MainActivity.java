@@ -1,6 +1,7 @@
 package kr.ac.cbnu.senseloop;
 
 import android.animation.AnimatorSet;
+import android.animation.ValueAnimator;
 import android.animation.ObjectAnimator;
 import android.app.Activity;
 import android.app.AlertDialog;
@@ -20,10 +21,10 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import java.text.NumberFormat;
 import java.util.List;
-import java.util.Locale;
 import java.util.UUID;
+
+import static kr.ac.cbnu.senseloop.GamePresentation.formatCoins;
 
 import kr.ac.cbnu.senseloop.corebridge.CoreIntegration;
 import kr.ac.cbnu.senseloop.corebridge.CorePermissions;
@@ -75,6 +76,7 @@ public class MainActivity extends Activity {
     private boolean gpsQualityOk = true;
     private boolean hasCoreMiningState = false;
     private boolean hasTimelyPersistedProof = true; // mock scenario state, not real evidence
+    private boolean receiptPending;
     private boolean knownNotStored = true; // false for unconfirmed/reconciled/processed states
     private boolean liveFieldSession = true; // false: restore lookup / no Core field engine for this session
     private int miningHp = PREVIEW_MAX_HP;
@@ -86,18 +88,27 @@ public class MainActivity extends Activity {
     private boolean startAfterPermission;
     private boolean settlementPending = false;
     private boolean upgradePending = false;
+    private boolean releasePending;
     private String lastReasonCode = null;
     private String pendingStartRequestId = null;
     private String rewardAnimatedSessionId = null;
+    private boolean sawTaming;
+    private String tamingSessionId;
+    private boolean presentationVisible;
+    private AnimatorSet tamingAnimation;
+    private AnimatorSet escapeAnimation;
+    private AnimatorSet impactAnimation;
     private UiIntegrationContract.Surface overlaySurface = null;
     private UiIntegrationContract integrations;
     private CoreUiAdapter coreAdapter;
     private UiIntegrationContract.GameSummary liveGame;
     private UiIntegrationContract.WalletSummary liveWallet;
+    private Long hudBalanceUnits;
     private UiIntegrationContract.PickaxeSummary livePickaxe;
     private UiIntegrationContract.MissionItem liveSelectedMission;
     private List<UiIntegrationContract.MissionItem> liveRecommended;
     private List<UiIntegrationContract.MissionItem> liveManual;
+    private AlertDialog cooldownDialog;
     private boolean gameLoadFailed;
     private boolean recommendedLoadFailed;
     private boolean manualLoadFailed;
@@ -117,10 +128,7 @@ public class MainActivity extends Activity {
             resetMiningDisplay();
             pendingStartRequestId = null;
             show(Screen.MISSIONS);
-            dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
             dispatch(UiIntegrationContract.Event.RESTORE_SESSIONS, "");
-            dispatch(UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
-            dispatch(UiIntegrationContract.Event.LOAD_MANUAL, "");
         }
     }
 
@@ -134,9 +142,12 @@ public class MainActivity extends Activity {
             if (activeSessionId == null || !activeSessionId.equals(viewState.sessionId)) {
                 committedReward = null; // Never reuse last session's reward in a new session.
                 resetMiningDisplay();
+                sawTaming = sawTaming && viewState.sessionId != null
+                        && viewState.sessionId.equals(tamingSessionId);
             }
             activeSessionId = viewState.sessionId;
             lastReasonCode = viewState.reasonCode;
+            receiptPending = viewState.storageBoundary == UiIntegrationContract.StorageBoundary.RECEIVED_PENDING;
             knownNotStored = viewState.storageBoundary ==
                     UiIntegrationContract.StorageBoundary.CONFIRMED_NOT_STORED;
             hasTimelyPersistedProof = viewState.persistedTimelyProof;
@@ -183,6 +194,8 @@ public class MainActivity extends Activity {
         if (summary == null) return;
         runOnUiThread(() -> {
             liveGame = summary;
+            hudBalanceUnits = summary.balanceUnits;
+            bindGameHud();
             gameLoadFailed = false;
             if (screen == Screen.MISSIONS) bindMissions();
             if (screen == Screen.DETAIL) bindDetail();
@@ -209,6 +222,10 @@ public class MainActivity extends Activity {
                     }
                 }
                 bindDetail();
+                if (cooldownDialog != null && liveSelectedMission != null
+                        && liveSelectedMission.cooldownRemainingMs > 0) {
+                    cooldownDialog.setMessage(missionAvailability(liveSelectedMission));
+                }
             }
         });
     }
@@ -230,6 +247,9 @@ public class MainActivity extends Activity {
         if (summary == null) return;
         runOnUiThread(() -> {
             liveWallet = summary;
+            hudBalanceUnits = summary.balanceUnits;
+            hideSurfaceState(UiIntegrationContract.Surface.WALLET);
+            bindGameHud();
             settlementPending = false;
             if (screen == Screen.SHOP) bindShop();
         });
@@ -239,7 +259,7 @@ public class MainActivity extends Activity {
         if (summary == null) return;
         runOnUiThread(() -> {
             livePickaxe = summary;
-            upgradePending = false;
+            hideSurfaceState(UiIntegrationContract.Surface.PICKAXE);
             if (screen == Screen.SHOP) bindShop();
         });
     }
@@ -248,6 +268,7 @@ public class MainActivity extends Activity {
         if (snapshot == null) return;
         runOnUiThread(() -> {
             liveCollection = snapshot;
+            bindGameHud();
             hideSurfaceState(UiIntegrationContract.Surface.COLLECTION);
             if (screen == Screen.COLLECTION && !inventoryTab) populateCollection();
         });
@@ -257,6 +278,7 @@ public class MainActivity extends Activity {
         if (snapshot == null) return;
         runOnUiThread(() -> {
             liveInventory = snapshot;
+            bindGameHud();
             hideSurfaceState(UiIntegrationContract.Surface.INVENTORY);
             if (screen == Screen.COLLECTION && inventoryTab) populateCollection();
         });
@@ -281,24 +303,37 @@ public class MainActivity extends Activity {
     public void applyMutationResult(UiIntegrationContract.MutationResult result) {
         if (result == null) return;
         runOnUiThread(() -> {
-            if (result.event == UiIntegrationContract.Event.SETTLE_PRODUCTION) {
-                settlementPending = false;
-            } else if (result.event == UiIntegrationContract.Event.UPGRADE_PICKAXE) {
-                upgradePending = false;
+            boolean confirmed = !"OUTCOME_UNKNOWN".equals(result.errorCode);
+            switch (result.event) {
+                case SETTLE_PRODUCTION:
+                    settlementPending = false;
+                    break;
+                case UPGRADE_PICKAXE:
+                    upgradePending = false;
+                    if (confirmed) livePickaxe = null;
+                    break;
+                case RELEASE_INSTANCE:
+                    releasePending = false;
+                    if (confirmed) {
+                        liveCollection = null;
+                        liveInventory = null;
+                        if (screen == Screen.COLLECTION) populateCollection();
+                    }
+                    break;
+                default:
+                    return;
             }
-            if (screen == Screen.SHOP) bindShop();
-            String notice = result.success ? "완료했어요." : mutationErrorMessage(result.errorCode);
-            msg(notice);
-            if (result.success && integrations != null) {
-                if (result.event == UiIntegrationContract.Event.SETTLE_PRODUCTION) {
-                    dispatch(UiIntegrationContract.Event.LOAD_WALLET, "");
-                } else if (result.event == UiIntegrationContract.Event.UPGRADE_PICKAXE) {
+            if (confirmed && integrations != null) {
+                // Both successful and rejected economy requests can affect the authoritative wallet.
+                liveWallet = null;
+                dispatch(UiIntegrationContract.Event.LOAD_WALLET, "");
+                dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
+                if (result.event == UiIntegrationContract.Event.UPGRADE_PICKAXE) {
                     dispatch(UiIntegrationContract.Event.LOAD_PICKAXE, "");
-                } else if (result.event == UiIntegrationContract.Event.RELEASE_INSTANCE) {
-                    dispatch(UiIntegrationContract.Event.LOAD_INVENTORY, "");
-                    dispatch(UiIntegrationContract.Event.LOAD_COLLECTION, "");
                 }
             }
+            if (screen == Screen.SHOP) bindShop();
+            msg(result.success ? "완료했어요." : mutationErrorMessage(result.errorCode));
         });
     }
 
@@ -361,11 +396,27 @@ public class MainActivity extends Activity {
                 case "MONSTER_CAPACITY_REACHED": notice = "보관함이 가득 찼어요. 빈자리를 만들어 주세요."; break;
                 case "CONFIG_VERSION_MISMATCH": notice = "앱을 업데이트한 뒤 다시 시도해 주세요."; break;
                 case "MISSION_COOLDOWN":
+                    notice = liveSelectedMission != null && liveSelectedMission.cooldownRemainingMs > 0
+                            ? missionAvailability(liveSelectedMission)
+                            : "이곳은 다음 탐험을 준비 중이에요. 목록에서 남은 대기 시간을 확인해 주세요.";
+                    break;
                 case "MISSION_UNAVAILABLE": notice = "지금은 이곳을 탐험할 수 없어요. 다른 장소를 골라 보세요."; break;
                 default: notice = "탐험을 시작하지 못했어요. 잠시 후 다시 시도해 주세요.";
             }
-            new AlertDialog.Builder(this).setTitle("탐험을 시작할 수 없어요").setMessage(notice)
-                    .setPositiveButton("확인", null).show();
+            AlertDialog dialog = new AlertDialog.Builder(this).setTitle("탐험을 시작할 수 없어요")
+                    .setMessage(notice).setPositiveButton("확인", null).create();
+            if ("MISSION_COOLDOWN".equals(backendErrorCode)) {
+                cooldownDialog = dialog;
+                dialog.setOnDismissListener(ignored -> {
+                    if (cooldownDialog == dialog) cooldownDialog = null;
+                });
+            }
+            dialog.show();
+            if ("MISSION_COOLDOWN".equals(backendErrorCode) || "MISSION_UNAVAILABLE".equals(backendErrorCode)) {
+                liveSelectedMission = null;
+                bindDetail();
+                reloadExplorationLists();
+            }
         });
     }
 
@@ -396,6 +447,10 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            tamingSessionId = savedInstanceState.getString("presentationSession");
+            sawTaming = savedInstanceState.getBoolean("sawTaming");
+        }
         setContentView(R.layout.activity_main);
         host = findViewById(R.id.contentHost);
         bottomBar = findViewById(R.id.bottomBar);
@@ -424,7 +479,26 @@ public class MainActivity extends Activity {
         }
     }
 
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putString("presentationSession", tamingSessionId);
+        out.putBoolean("sawTaming", sawTaming);
+        super.onSaveInstanceState(out);
+    }
+
+    @Override protected void onStop() {
+        presentationVisible = false;
+        stopPresentationAnimations();
+        super.onStop();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        presentationVisible = true;
+        if (screen == Screen.VERIFY) updateVerify();
+    }
+
     @Override protected void onDestroy() {
+        stopPresentationAnimations();
         CoreIntegration.uninstall(coreAdapter);
         super.onDestroy();
     }
@@ -450,6 +524,7 @@ public class MainActivity extends Activity {
     }
 
     private void show(Screen next) {
+        stopPresentationAnimations();
         screen = next;
         hideSurfaceState(null);
         final int layout;
@@ -473,8 +548,12 @@ public class MainActivity extends Activity {
                 (next == Screen.VERIFY && stage == UiSessionPolicy.Stage.HP_ZERO_VERIFYING);
         bottomBar.setVisibility(missionForeground || next == Screen.DEVELOPER ? View.GONE : View.VISIBLE);
         updateBottomNavigation(next);
+        bindGameHud();
         switch (next) {
-            case MISSIONS: bindMissions(); break;
+            case MISSIONS:
+                reloadExplorationLists();
+                bindMissions();
+                break;
             case DETAIL: bindDetail(); break;
             case GPS: bindGps(); break;
             case MINING: bindMining(); break;
@@ -482,13 +561,46 @@ public class MainActivity extends Activity {
             case REWARD: bindReward(); break;
             case ENDED: bindEnded(); break;
             case COLLECTION: bindCollection(); break;
-            case SHOP: bindShop(); break;
+            case SHOP:
+                bindShop();
+                if (integrations != null) loadShop();
+                break;
             case DEVELOPER: bindDeveloper(); break;
         }
     }
 
+    /** Presentation of already received server data; does not fetch or award anything. */
+    private void bindGameHud() {
+        TextView coins = findViewById(R.id.txtHudCoins);
+        if (coins == null) return;
+        coins.setText(integrations == null ? "미리보기 · 코인 —"
+                : hudBalanceUnits != null ? formatCoins(hudBalanceUnits) + " 코인"
+                : screen == Screen.REWARD ? "잔액 미확인" : "코인 확인 중…");
+        android.widget.ProgressBar collection = findViewById(R.id.progressHudCollection);
+        if (liveCollection != null && !liveCollection.slots.isEmpty()) {
+            int discovered = 0;
+            for (UiIntegrationContract.CollectionSlot slot : liveCollection.slots) {
+                if (slot.discovered) discovered++;
+            }
+            setText(R.id.txtHudCollection, "도감  " + discovered + " / " + liveCollection.slots.size());
+            collection.setMax(liveCollection.slots.size());
+            collection.setProgress(discovered);
+            collection.setVisibility(View.VISIBLE);
+        } else {
+            setText(R.id.txtHudCollection, "도감  —");
+            collection.setVisibility(View.INVISIBLE);
+        }
+        android.widget.ProgressBar inventory = findViewById(R.id.progressHudInventory);
+        int owned = liveInventory != null ? liveInventory.instances.size() : liveGame != null ? liveGame.ownedCount : -1;
+        int capacity = liveInventory != null ? liveInventory.capacity : 20;
+        setText(R.id.txtHudInventory, owned >= 0 ? "보관함  " + owned + " / " + capacity : "보관함  —");
+        inventory.setVisibility(owned >= 0 && capacity > 0 ? View.VISIBLE : View.INVISIBLE);
+        inventory.setMax(Math.max(1, capacity));
+        inventory.setProgress(Math.max(0, owned));
+    }
+
     private void bindMissions() {
-        visibility(R.id.txtWalletSummary, liveGame != null);
+        visibility(R.id.txtWalletSummary, false);
         if (liveGame != null) {
             setText(R.id.txtWalletSummary, formatCoins(liveGame.balanceUnits)
                     + " 코인 · 몬스터 " + liveGame.ownedCount + "마리");
@@ -500,12 +612,26 @@ public class MainActivity extends Activity {
         renderMissionList();
     }
 
+    /** Refresh only on navigation, never from data-binding callbacks. */
+    private void reloadExplorationLists() {
+        if (integrations == null) return;
+        liveRecommended = null;
+        liveManual = null;
+        liveSelectedMission = null;
+        dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
+        dispatch(UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
+        dispatch(UiIntegrationContract.Event.LOAD_MANUAL, "");
+    }
+
     private void selectMissionTab(boolean manual) {
         manualTab = manual;
-        renderMissionList();
-        if (integrations != null && (manual ? liveManual : liveRecommended) == null) {
+        if (integrations != null) {
+            if (manual) liveManual = null;
+            else liveRecommended = null;
+            dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
             dispatch(manual ? UiIntegrationContract.Event.LOAD_MANUAL : UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
         }
+        renderMissionList();
     }
 
     private void renderMissionList() {
@@ -546,7 +672,8 @@ public class MainActivity extends Activity {
             return;
         }
         for (UiIntegrationContract.MissionItem item : data) {
-            addExploration(list, placeName(item.locationName), missionAvailability(item), item);
+            addExploration(list, placeName(item.locationName),
+                    GamePresentation.missionLabel(item) + "\n" + missionAvailability(item), item);
         }
     }
 
@@ -578,11 +705,12 @@ public class MainActivity extends Activity {
     }
 
     private String missionAvailability(UiIntegrationContract.MissionItem item) {
-        if (item.eligible) return "이곳에서 알을 찾아보세요.";
         if (item.cooldownRemainingMs > 0) {
             long minutes = (item.cooldownRemainingMs + 59_999) / 60_000;
             return "약 " + minutes + "분 후에 다시 탐험할 수 있어요.";
         }
+        if ("MISSION_COOLDOWN".equals(item.unavailableReason)) return "다음 탐험을 준비 중이에요. 잠시 후 다시 확인해 주세요.";
+        if (UiMissionPolicy.canSelect(item)) return "이곳에서 알을 찾아보세요.";
         if ("SESSION_ALREADY_OCCUPIED".equals(item.unavailableReason)) return "진행 중인 탐험을 먼저 확인해 주세요.";
         if ("MONSTER_CAPACITY_REACHED".equals(item.unavailableReason)) return "몬스터 보관함이 가득 찼어요.";
         return "지금은 이곳을 탐험할 수 없어요.";
@@ -595,14 +723,16 @@ public class MainActivity extends Activity {
             start.setText("탐험 미리보기");
         } else {
             UiIntegrationContract.MissionItem item = liveSelectedMission;
-            boolean ready = item != null && item.eligible && liveGame != null
+            boolean ready = UiMissionPolicy.canSelect(item) && liveGame != null
                     && liveGame.activeSessionId == null && liveGame.ownedCount + liveGame.reservedCount < 20
                     && pendingStartRequestId == null && !explorationLoadFailed();
             start.setEnabled(ready);
             start.setText(pendingStartRequestId == null ? "탐험 시작" : "탐험 준비 중…");
             if (explorationLoadFailed()) {
                 setText(R.id.txtExploreDirections, "탐험 목록으로 돌아가 연결을 다시 시도해 주세요.");
-            } else if (item != null && !item.eligible) {
+            } else if (item == null) {
+                setText(R.id.txtExploreDirections, "탐험 가능 여부를 확인하고 있어요.");
+            } else if (!UiMissionPolicy.canSelect(item)) {
                 setText(R.id.txtExploreDirections, missionAvailability(item));
             } else if (liveGame != null && liveGame.activeSessionId != null) {
                 setText(R.id.txtExploreDirections, "진행 중인 탐험을 먼저 확인해 주세요.");
@@ -618,6 +748,7 @@ public class MainActivity extends Activity {
 
     private void startExploration() {
         if (integrations == null) {
+            sawTaming = false;
             resetMiningDisplay();
             knownNotStored = true;
             previewReward = null;
@@ -625,7 +756,10 @@ public class MainActivity extends Activity {
             show(Screen.GPS);
             return;
         }
-        if (pendingStartRequestId != null || selectedSensor == null) return;
+        if (pendingStartRequestId != null || selectedSensor == null
+                || !UiMissionPolicy.canSelect(liveSelectedMission) || explorationLoadFailed()
+                || liveGame == null || liveGame.activeSessionId != null
+                || liveGame.ownedCount + liveGame.reservedCount >= 20) return;
         if (!CorePermissions.granted(this)) {
             new AlertDialog.Builder(this)
                     .setTitle("탐험에 필요한 권한")
@@ -641,7 +775,8 @@ public class MainActivity extends Activity {
         pendingStartRequestId = UUID.randomUUID().toString();
         bindDetail();
         integrations.dispatch(new UiIntegrationContract.ActionRequest(
-                UiIntegrationContract.Event.START_MISSION, selectedSensor, pendingStartRequestId));
+                UiIntegrationContract.Event.START_MISSION, selectedSensor, pendingStartRequestId,
+                liveSelectedMission == null ? null : liveSelectedMission.listId));
     }
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
@@ -666,7 +801,7 @@ public class MainActivity extends Activity {
     private void bindGps() {
         setText(R.id.txtGpsPlace, placeName(selectedPlace));
         updateVisitTimer();
-        visibility(R.id.btnGpsCancel, UiSessionPolicy.canRequestCancel(stage, knownNotStored));
+        visibility(R.id.btnGpsCancel, UiSessionPolicy.canRequestCancel(stage, knownNotStored || receiptPending));
         click(R.id.btnGpsApprove, () -> {
             if (integrations != null) {
                 setText(R.id.txtGpsStatus, "도착을 확인하고 있어요. 잠시 그 자리에 머물러 주세요.");
@@ -707,7 +842,7 @@ public class MainActivity extends Activity {
     private void updateMining() {
         boolean loading = integrations != null && !hasCoreMiningState;
         setText(R.id.txtMiningGuidance, loading ? "채굴을 준비하고 있어요."
-                : !gpsQualityOk ? "알이 있던 곳으로 돌아가 주세요."
+                : !gpsQualityOk ? "위치를 확인하고 있어요. 알 근처에 잠시 머물러 주세요."
                 : integrations == null ? "곡괭이로 알을 두드려 보세요."
                 : "알이 깨어날 때까지 이곳에 머물러 주세요.");
         ProgressBar progress = findViewById(R.id.progressHp);
@@ -726,7 +861,7 @@ public class MainActivity extends Activity {
         if (pickaxe != null) pickaxe.setImageResource(pickaxeDrawable(miningPickaxeLevel));
         visibility(R.id.txtActiveTimer, activeRemaining != null);
         if (activeRemaining != null) setText(R.id.txtActiveTimer, "남은 탐험 시간 " + activeRemaining);
-        visibility(R.id.btnMiningCancel, UiSessionPolicy.canRequestCancel(stage, knownNotStored));
+        visibility(R.id.btnMiningCancel, UiSessionPolicy.canRequestCancel(stage, knownNotStored || receiptPending));
     }
 
     private void bindVerify() {
@@ -735,31 +870,32 @@ public class MainActivity extends Activity {
         click(R.id.btnCancelVerify, this::requestCancel);
         click(R.id.btnVerifyMissions, () -> show(Screen.MISSIONS));
         updateVerify();
-        if (stage == UiSessionPolicy.Stage.HP_ZERO_VERIFYING) {
-            View egg = findViewById(R.id.imgWaitingEgg);
-            ObjectAnimator sway = ObjectAnimator.ofFloat(egg, View.ROTATION, 0f, -4f, 4f, 0f);
-            sway.setDuration(1100L);
-            sway.start();
-        }
     }
 
     private void updateVerify() {
         boolean lookup = UiSessionPolicy.needsLookupScreen(stage, liveFieldSession);
         boolean stay = stage == UiSessionPolicy.Stage.HP_ZERO_VERIFYING;
         boolean submitting = stage == UiSessionPolicy.Stage.EVIDENCE_SUBMITTING;
+        if (stay) {
+            sawTaming = true;
+            tamingSessionId = activeSessionId;
+        }
+        bottomBar.setVisibility(stay ? View.GONE : View.VISIBLE);
         visibility(R.id.waitingEggPanel, !submitting);
         visibility(R.id.progressSubmitting, submitting);
         ImageView egg = findViewById(R.id.imgWaitingEgg);
-        egg.setImageResource(lookup ? R.drawable.egg_0 : R.drawable.egg_3);
-        egg.setContentDescription(lookup ? "알" : "금이 간 알");
+        egg.setImageResource(stay ? R.drawable.monster_mystery : lookup ? R.drawable.egg_0 : R.drawable.egg_3);
+        egg.setContentDescription(stay ? "아직 정체를 알 수 없는 몬스터" : lookup ? "알" : "금이 간 알");
+        if (stay) startTamingAnimation(egg);
+        else stopTamingAnimation();
         setText(R.id.txtVerifyHeading, lookup ? UiSessionPolicy.lookupHeading() : UiSessionPolicy.heading(stage));
         setText(R.id.txtVerifyGuidance, lookup ? UiSessionPolicy.lookupGuidance()
-                : stay && integrations == null ? "알이 조금씩 움직여요. 탐험에서는 이 자리에 잠시 더 머물러 주세요."
+                : stay && integrations == null ? "몬스터가 경계를 풀고 있어요. 이 자리에 조금 더 머물러 주세요."
                 : UiSessionPolicy.guidance(stage));
         visibility(R.id.btnRefresh, integrations != null && activeSessionId != null && !stay && !submitting);
         visibility(R.id.btnSubmitProof, integrations != null &&
                 UiSessionPolicy.canSubmitOriginal(stage, hasTimelyPersistedProof));
-        visibility(R.id.btnCancelVerify, UiSessionPolicy.canRequestCancel(stage, knownNotStored));
+        visibility(R.id.btnCancelVerify, UiSessionPolicy.canRequestCancel(stage, knownNotStored || receiptPending));
         visibility(R.id.btnVerifyMissions, !stay || integrations == null);
         setText(R.id.btnVerifyMissions, stay ? "미리보기 끝내기" : "탐험 목록");
     }
@@ -785,6 +921,15 @@ public class MainActivity extends Activity {
             show(Screen.VERIFY);
             return;
         }
+        if (integrations != null) {
+            // The matching COMPLETED response supersedes pre-hatch wallet and inventory data.
+            liveWallet = null;
+            liveGame = null;
+            liveInventory = null;
+            liveCollection = null;
+            hudBalanceUnits = GamePresentation.confirmedBalance(reward);
+            bindGameHud();
+        }
         UiIntegrationContract.ArtworkKey key = rewardArtwork(reward);
         ImageView artwork = findViewById(R.id.imgRewardMonster);
         artwork.setVisibility(key == null ? View.GONE : View.VISIBLE);
@@ -797,13 +942,12 @@ public class MainActivity extends Activity {
             artwork.setContentDescription(name);
         }
         setText(R.id.txtRewardMonster, name);
+        setText(R.id.txtRewardDetails, GamePresentation.rewardDetails(reward));
         visibility(R.id.txtRewardNew, reward.newDiscovery);
         setText(R.id.txtRewardTotal, "+" + formatCoins(
                 reward.fieldGapBonusUnits + reward.collectionBonusUnits) + " 코인");
         click(R.id.btnRewardCollection, () -> {
             inventoryTab = false;
-            liveCollection = null;
-            liveInventory = null;
             show(Screen.COLLECTION);
         });
         click(R.id.btnRewardMissions, this::exploreAgain);
@@ -813,23 +957,8 @@ public class MainActivity extends Activity {
         }
     }
 
-    private String formatCoins(long units) {
-        NumberFormat format = NumberFormat.getNumberInstance(Locale.KOREA);
-        format.setMaximumFractionDigits(5);
-        return format.format(CoinFormat.coinsFromUnits(units));
-    }
-
     private UiIntegrationContract.ArtworkKey rewardArtwork(UiIntegrationContract.RewardSummary reward) {
-        if (reward.grade == null || reward.element == null || reward.speciesId == null) return null;
-        String grade = reward.grade.toUpperCase(Locale.ROOT);
-        String element = reward.element.toUpperCase(Locale.ROOT);
-        // The current Backend issues grade-element IDs. Unknown species never use another monster's art.
-        if (!reward.speciesId.equals((grade + "-" + element).toLowerCase(Locale.ROOT))) return null;
-        try {
-            return UiIntegrationContract.ArtworkKey.valueOf(element + "_" + grade);
-        } catch (IllegalArgumentException unknownArtwork) {
-            return null;
-        }
+        return UiIntegrationContract.ArtworkKey.forSpecies(reward.speciesId, reward.grade, reward.element);
     }
 
     private String rewardMonsterName(UiIntegrationContract.ArtworkKey key) {
@@ -853,11 +982,6 @@ public class MainActivity extends Activity {
 
     private void exploreAgain() {
         show(Screen.MISSIONS);
-        if (integrations != null) {
-            dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
-            dispatch(UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
-            if (manualTab) dispatch(UiIntegrationContract.Event.LOAD_MANUAL, "");
-        }
     }
 
     private boolean debugBuild() {
@@ -902,6 +1026,7 @@ public class MainActivity extends Activity {
     private void openPreviewStage(UiSessionPolicy.Stage next) {
         stage = next;
         if (next != UiSessionPolicy.Stage.COMPLETED) previewReward = null;
+        receiptPending = false;
         knownNotStored = UiSessionPolicy.canRequestCancel(next, true);
         hasTimelyPersistedProof = next == UiSessionPolicy.Stage.SUBMISSION_GRACE
                 || next == UiSessionPolicy.Stage.SUBMISSION_UNCONFIRMED;
@@ -913,6 +1038,7 @@ public class MainActivity extends Activity {
         else if (next == UiSessionPolicy.Stage.GPS_PENDING || next == UiSessionPolicy.Stage.ACTIVE) {
             if (selectedPlace == null) selectedPlace = "도서관 뒤편";
             resetMiningDisplay();
+            sawTaming = false;
             show(next == UiSessionPolicy.Stage.GPS_PENDING ? Screen.GPS : Screen.MINING);
         } else show(Screen.VERIFY);
     }
@@ -946,8 +1072,14 @@ public class MainActivity extends Activity {
                 setText(R.id.txtCollectionCount, "보관함 · 보유 " + liveInventory.instances.size() +
                         " / 예약 " + liveInventory.reservedCount + " / 최대 " + liveInventory.capacity);
                 if (liveInventory.instances.isEmpty()) {
-                    showSurfaceState(UiIntegrationContract.Surface.INVENTORY,
-                            UiIntegrationContract.LoadState.EMPTY, "보유 중인 몬스터가 없습니다.");
+                    hideSurfaceState(null);
+                    TextView empty = new TextView(this);
+                    empty.setTextAppearance(R.style.UiText);
+                    empty.setPadding(dp(12), dp(12), dp(12), dp(12));
+                    empty.setText("보유 중인 몬스터가 없습니다.");
+                    GridLayout.LayoutParams cell = new GridLayout.LayoutParams();
+                    cell.columnSpec = GridLayout.spec(0, grid.getColumnCount());
+                    grid.addView(empty, cell);
                     return;
                 }
                 hideSurfaceState(UiIntegrationContract.Surface.INVENTORY);
@@ -1093,7 +1225,7 @@ public class MainActivity extends Activity {
                 (instance.reserved ? "\n이 몬스터는 탐험이 끝나면 보낼 수 있어요." : "");
         AlertDialog.Builder dialog = new AlertDialog.Builder(this).setTitle("보관함 몬스터")
                 .setMessage(detail).setNegativeButton("닫기", null);
-        if (!instance.reserved) {
+        if (!instance.reserved && !releasePending) {
             dialog.setPositiveButton("방출 요청", (d, w) -> confirmLiveRelease(instance));
         }
         dialog.show();
@@ -1103,8 +1235,11 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this).setTitle("몬스터 보내 주기")
                 .setMessage(instance.displayName + "을 보내 줄까요? 도감에서는 계속 볼 수 있어요.")
                 .setNegativeButton("취소", null)
-                .setPositiveButton("방출 요청", (d, w) ->
-                        dispatch(UiIntegrationContract.Event.RELEASE_INSTANCE, instance.instanceId))
+                .setPositiveButton("방출 요청", (d, w) -> {
+                    if (releasePending) return;
+                    releasePending = true;
+                    dispatch(UiIntegrationContract.Event.RELEASE_INSTANCE, instance.instanceId);
+                })
                 .show();
     }
 
@@ -1158,21 +1293,24 @@ public class MainActivity extends Activity {
         setText(R.id.txtShopPending, preview ? "받을 수 있는 코인 약 73개" : liveWallet == null
                 ? "받을 수 있는 코인 확인 중" : "받을 수 있는 코인 약 "
                 + formatCoins(liveWallet.estimatedPendingUnits) + "개");
+        String settled = liveWallet == null ? null : GamePresentation.serverTime(liveWallet.lastSettledAt);
+        setText(R.id.txtShopSettlement, "생산 코인은 최대 8시간까지 쌓여요."
+                + (settled == null ? "" : "\n마지막 정산  " + settled));
         setText(R.id.txtShopPickaxe, preview ? "곡괭이 Lv.2" : livePickaxe == null
                 ? "곡괭이 불러오는 중" : "곡괭이 Lv." + livePickaxe.level);
+        setText(R.id.txtShopEffect, "기본 채굴 속도 (DPS)\nLv.1  1.0 → Lv.2  1.2 → Lv.3  1.4\n강화하면 알을 더 빠르게 깨뜨릴 수 있어요.");
         setText(R.id.txtShopNext, preview ? "다음 강화 비용 12,000 코인" : livePickaxe == null
                 ? "강화 비용 확인 중" : livePickaxe.nextUpgradeCostUnits == null ? "최고 단계예요."
                 : "다음 강화 비용 " + formatCoins(livePickaxe.nextUpgradeCostUnits) + " 코인");
         if (preview || livePickaxe != null) {
             pickaxe.setImageResource(pickaxeDrawable(preview ? 2 : livePickaxe.level));
         }
-        settle.setEnabled(!preview && liveWallet != null && !settlementPending);
-        upgrade.setEnabled(!preview && livePickaxe != null
-                && livePickaxe.nextUpgradeCostUnits != null && !upgradePending);
+        boolean shopBusy = settlementPending || upgradePending;
+        settle.setEnabled(!preview && liveWallet != null && !shopBusy);
+        upgrade.setEnabled(!preview && liveWallet != null && livePickaxe != null
+                && livePickaxe.nextUpgradeCostUnits != null && !shopBusy);
         settle.setText(settlementPending ? "코인 받는 중…" : "코인 받기");
         upgrade.setText(upgradePending ? "강화 중…" : "곡괭이 강화");
-        if (!preview && liveWallet == null) dispatch(UiIntegrationContract.Event.LOAD_WALLET, "");
-        if (!preview && livePickaxe == null) dispatch(UiIntegrationContract.Event.LOAD_PICKAXE, "");
         click(R.id.btnSettle, () -> {
             settlementPending = true;
             bindShop();
@@ -1181,12 +1319,30 @@ public class MainActivity extends Activity {
         click(R.id.btnUpgrade, () -> {
             upgradePending = true;
             bindShop();
-            dispatch(UiIntegrationContract.Event.UPGRADE_PICKAXE, "");
+            dispatch(UiIntegrationContract.Event.UPGRADE_PICKAXE, String.valueOf(livePickaxe.level + 1));
         });
     }
 
+    private void loadShop() {
+        dispatch(UiIntegrationContract.Event.LOAD_WALLET, "");
+        dispatch(UiIntegrationContract.Event.LOAD_PICKAXE, "");
+    }
+
     private void bindEnded() {
-        setText(R.id.txtEndedHeading, UiSessionPolicy.heading(stage));
+        boolean escaped = UiSessionPolicy.shouldShowEscape(stage, sawTaming);
+        setText(R.id.txtEndedHeading, escaped ? "몬스터가 달아났어요" : UiSessionPolicy.heading(stage));
+        ImageView image = findViewById(R.id.imgEndedMonster);
+        if (escaped && image.getTag() == null) {
+            image.setTag("escaped");
+            image.setImageResource(R.drawable.monster_mystery);
+            escapeAnimation = new AnimatorSet();
+            escapeAnimation.playTogether(
+                    ObjectAnimator.ofFloat(image, View.TRANSLATION_X, 0f, dp(120)),
+                    ObjectAnimator.ofFloat(image, View.TRANSLATION_Y, 0f, -dp(12), 0f, -dp(20)),
+                    ObjectAnimator.ofFloat(image, View.ALPHA, 1f, 1f, 0f));
+            escapeAnimation.setDuration(1000L);
+            escapeAnimation.start();
+        }
         setText(R.id.txtEndedGuidance, UiSessionPolicy.endedGuidance(stage, lastReasonCode));
         visibility(R.id.btnEndedRefresh, integrations != null && activeSessionId != null);
         click(R.id.btnEndedRefresh, this::refreshExploration);
@@ -1263,10 +1419,8 @@ public class MainActivity extends Activity {
                 dispatch(UiIntegrationContract.Event.LOAD_INVENTORY, "");
                 break;
             case WALLET:
-                dispatch(UiIntegrationContract.Event.LOAD_WALLET, "");
-                break;
             case PICKAXE:
-                dispatch(UiIntegrationContract.Event.LOAD_PICKAXE, "");
+                loadShop();
                 break;
         }
     }
@@ -1281,18 +1435,93 @@ public class MainActivity extends Activity {
                 R.color.primary : R.color.soft));
         if (shop != null) shop.setTextColor(getColor(selected == Screen.SHOP ?
                 R.color.primary : R.color.soft));
+        styleNavigationTab(missions, selected == Screen.MISSIONS || selected == Screen.DETAIL);
+        styleNavigationTab(collection, selected == Screen.COLLECTION);
+        styleNavigationTab(shop, selected == Screen.SHOP);
+    }
+
+    private void styleNavigationTab(Button button, boolean selected) {
+        if (button == null) return;
+        button.setSelected(selected);
+        button.setTypeface(android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL), selected
+                ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+    }
+
+    /** Core has already qualified and throttled this cue. No HP or GPS decision here. */
+    public void applyCoreStrikeCue() {
+        runOnUiThread(() -> {
+            if (presentationVisible && screen == Screen.MINING && stage == UiSessionPolicy.Stage.ACTIVE) animateEggImpact();
+        });
+    }
+
+    private void startTamingAnimation(View image) {
+        if (!presentationVisible || tamingAnimation != null) return;
+        ObjectAnimator bob = ObjectAnimator.ofFloat(image, View.TRANSLATION_Y, 0f, -dp(12), 0f);
+        ObjectAnimator sway = ObjectAnimator.ofFloat(image, View.ROTATION, -4f, 4f, -4f);
+        bob.setRepeatCount(ValueAnimator.INFINITE);
+        sway.setRepeatCount(ValueAnimator.INFINITE);
+        tamingAnimation = new AnimatorSet();
+        tamingAnimation.playTogether(bob, sway);
+        tamingAnimation.setDuration(1400L);
+        tamingAnimation.start();
+    }
+
+    private void stopTamingAnimation() {
+        if (tamingAnimation != null) tamingAnimation.cancel();
+        tamingAnimation = null;
+        View image = findViewById(R.id.imgWaitingEgg);
+        if (image != null) {
+            image.setTranslationY(0f);
+            image.setRotation(0f);
+        }
+    }
+
+    private void stopPresentationAnimations() {
+        stopTamingAnimation();
+        if (escapeAnimation != null) escapeAnimation.end();
+        escapeAnimation = null;
+        if (impactAnimation != null) impactAnimation.cancel();
+        impactAnimation = null;
+        View egg = findViewById(R.id.imgEgg);
+        if (egg != null) {
+            egg.setTranslationX(0f);
+            egg.setScaleX(1f);
+            egg.setScaleY(1f);
+        }
+        View pickaxe = findViewById(R.id.imgMiningPickaxe);
+        if (pickaxe != null) {
+            pickaxe.setRotation(0f);
+            pickaxe.setTranslationX(0f);
+            pickaxe.setTranslationY(0f);
+        }
     }
 
     private void animateEggImpact() {
         ImageView egg = findViewById(R.id.imgEgg);
         if (egg == null) return;
-        ObjectAnimator left = ObjectAnimator.ofFloat(egg, View.TRANSLATION_X, 0f, -dp(8), dp(8), 0f);
+        if (impactAnimation != null) impactAnimation.cancel();
+        View pickaxe = findViewById(R.id.imgMiningPickaxe);
+        if (pickaxe == null) return;
+        egg.setTranslationX(0f);
+        egg.setScaleX(1f);
+        egg.setScaleY(1f);
+        // The tool rests beside the egg; its head moves into the shell before it shakes.
+        ObjectAnimator left = ObjectAnimator.ofFloat(egg, View.TRANSLATION_X, 0f, -dp(6), dp(6), 0f);
         ObjectAnimator scaleX = ObjectAnimator.ofFloat(egg, View.SCALE_X, 1f, .94f, 1f);
         ObjectAnimator scaleY = ObjectAnimator.ofFloat(egg, View.SCALE_Y, 1f, .94f, 1f);
-        AnimatorSet set = new AnimatorSet();
-        set.playTogether(left, scaleX, scaleY);
-        set.setDuration(260L);
-        set.start();
+        AnimatorSet shake = new AnimatorSet();
+        shake.playTogether(left, scaleX, scaleY);
+        shake.setStartDelay(110L);
+        shake.setDuration(150L);
+        AnimatorSet swing = new AnimatorSet();
+        swing.playTogether(
+                ObjectAnimator.ofFloat(pickaxe, View.ROTATION, 0f, -22f, 0f),
+                ObjectAnimator.ofFloat(pickaxe, View.TRANSLATION_X, 0f, -dp(36), 0f),
+                ObjectAnimator.ofFloat(pickaxe, View.TRANSLATION_Y, 0f, dp(12), 0f));
+        swing.setDuration(260L);
+        impactAnimation = new AnimatorSet();
+        impactAnimation.playTogether(swing, shake);
+        impactAnimation.start();
     }
 
     private void animateRewardReveal() {
@@ -1316,25 +1545,30 @@ public class MainActivity extends Activity {
 
     private String mutationErrorMessage(String code) {
         if ("INSUFFICIENT_BALANCE".equals(code)) return "코인이 부족해요.";
+        if ("PREVIOUS_UPGRADE_CHECKED".equals(code)) return "이전 강화 결과를 확인했어요. 현재 단계를 확인해 주세요.";
         if ("LEVEL_CONFLICT".equals(code)) return "현재 곡괭이를 다시 확인해 주세요.";
         if ("MAX_LEVEL".equals(code)) return "이미 최고 단계입니다.";
+        if ("OUTCOME_UNKNOWN".equals(code)) return "결과를 확인하지 못했어요. 같은 동작을 다시 시도해 주세요.";
+        if ("MONSTER_ALREADY_RELEASED".equals(code)) return "이미 보내 준 몬스터예요.";
+        if ("MONSTER_NOT_FOUND".equals(code)) return "보유 중인 몬스터를 찾지 못했어요.";
         if ("INSTANCE_RESERVED".equals(code)) return "이 몬스터는 탐험이 끝나면 보낼 수 있어요.";
         return "완료하지 못했어요. 잠시 후 다시 시도해 주세요.";
     }
 
     private void requestCancel() {
-        if (!UiSessionPolicy.canRequestCancel(stage, knownNotStored)) {
+        if (!UiSessionPolicy.canRequestCancel(stage, knownNotStored || receiptPending)) {
             msg("탐험 결과를 확인할 때까지 기다려 주세요.");
             return;
         }
         new AlertDialog.Builder(this).setTitle("탐험을 그만둘까요?")
                 .setMessage("지금 그만두면 이 알을 부화시킬 수 없어요.")
-                .setNegativeButton("계속하기", null)
+                .setNegativeButton("닫기", null)
                 .setPositiveButton("그만두기", (dialog, button) -> {
                     if (integrations != null) {
                         dispatch(UiIntegrationContract.Event.CANCEL_ORIGINAL_SESSION, activeSessionId);
                     } else {
                         knownNotStored = false;
+                        receiptPending = false;
                         stage = UiSessionPolicy.Stage.CANCELLED;
                         lastReasonCode = "USER_CANCELLED";
                         show(Screen.ENDED);

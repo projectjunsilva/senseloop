@@ -15,9 +15,9 @@ public final class UiSessionPolicy {
         COMPLETED, FAILED, CANCELLED, EXPIRED
     }
 
-    /** An unknown store/receipt boundary must NEVER be treated as cancellable. */
-    public static boolean canRequestCancel(Stage s, boolean provenNotStored) {
-        if (!provenNotStored) return false;
+    /** A known receipt may race with storage; the server resolves the cancellation request. */
+    public static boolean canRequestCancel(Stage s, boolean mayRequest) {
+        if (!mayRequest) return false;
         switch (s) {
             case GPS_PENDING:
             case ACTIVE:
@@ -46,6 +46,10 @@ public final class UiSessionPolicy {
 
     public static boolean isTerminal(Stage s) {
         return s == Stage.COMPLETED || s == Stage.FAILED || s == Stage.CANCELLED || s == Stage.EXPIRED;
+    }
+
+    public static boolean shouldShowEscape(Stage stage, boolean sawTaming) {
+        return sawTaming && (stage == Stage.FAILED || stage == Stage.CANCELLED || stage == Stage.EXPIRED);
     }
 
     public static boolean prohibitsNewMission(Stage s) { return !isTerminal(s); }
@@ -99,7 +103,7 @@ public final class UiSessionPolicy {
         switch (stage) {
             case GPS_PENDING: return "알이 있는 곳으로";
             case ACTIVE: return "알을 발견했어요!";
-            case HP_ZERO_VERIFYING: return "알을 길들이는 중";
+            case HP_ZERO_VERIFYING: return "몬스터를 길들이는 중";
             case EVIDENCE_SUBMITTING: return "탐험 결과를 보내는 중";
             case SUBMISSION_GRACE: return "탐험 결과 보내기";
             case RECEIVING: return "탐험 결과를 받는 중";
@@ -117,7 +121,7 @@ public final class UiSessionPolicy {
 
     public static String guidance(Stage stage) {
         switch (stage) {
-            case HP_ZERO_VERIFYING: return "알이 조금씩 움직여요. 지금 있는 곳에 잠시 더 머물러 주세요.";
+            case HP_ZERO_VERIFYING: return "몬스터가 경계를 풀고 있어요. 알을 발견한 곳에 조금 더 머물러 주세요.";
             case EVIDENCE_SUBMITTING: return "이곳에서 할 일은 끝났어요. 결과를 보내는 동안 잠시 기다려 주세요.";
             case SUBMISSION_GRACE: return "마친 탐험의 결과를 보내면 부화를 이어갈 수 있어요.";
             case RECEIVING: return "탐험 결과를 받고 있어요. 잠시만 기다려 주세요.";

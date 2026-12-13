@@ -18,10 +18,13 @@
 | 명시 취소 | `CANCEL_ORIGINAL_SESSION` | `POST /api/v1/attempts/{sessionId}/cancel`, 서버 확정 후 결과 표시 |
 | 도감·실제 보유 개체 | `LOAD_COLLECTION`, `LOAD_INVENTORY` | `GET /api/v1/me/collection`, `GET /api/v1/me/monsters` |
 | 보유 개체 방출 | `RELEASE_INSTANCE` | `POST /api/v1/me/monsters/{instanceId}/release` |
+| 재화 및 곡괭이 조회 | `LOAD_WALLET`, `LOAD_PICKAXE` | `GET /api/v1/me/wallet`, `GET /api/v1/me/pickaxe` |
 | 재화 정산 | `SETTLE_PRODUCTION` | `POST /api/v1/me/wallet/settlements` |
 | 곡괭이 강화 | `UPGRADE_PICKAXE` | `POST /api/v1/me/pickaxe/upgrades` |
 
 `START_MISSION`의 requestId 반복과 중복 요청 복구, 상태 코드 해석, 409 처리, 인증 헤더, 전송 큐는 Core·Backend 책임입니다. UI는 클릭을 비활성화할 뿐 임의로 재시작하거나 요청 본문을 변경하지 않습니다.
+
+도감·보관함·상점은 탐험과 같은 서버 및 계정 토큰을 사용합니다. 방출·정산·강화 어댑터는 요청 전에 기기에 요청 ID를 기록하고, 결과를 확인할 수 없으면 같은 ID와 본문으로 재시도합니다. 강화 요청의 `expectedLevel`은 화면에서 확인한 현재 레벨의 다음 단계입니다. 재화 및 보유 상태는 서버 응답을 다시 조회해 갱신합니다.
 
 ## 2. Core/Backend에서 UI로 전달
 
@@ -64,7 +67,7 @@
 
 ## 3. 이미지 식별자 / 비공개 정보
 
-- 도감 `slotId`와 몬스터 `speciesId`의 실 ID가 정해지기 전까지 리소스 `designKey`를 **Backend ID처럼 사용하지 않습니다**.
+- 서버의 `slot-01`~`slot-09`는 ICE·EARTH·FIRE 순으로 각 등급의 실루엣에 대응합니다. `HIDDEN` 슬롯에는 공통 실루엣을 사용하고 `REVEALED` 슬롯은 응답의 `speciesId`·등급·속성을 바탕으로 일러스트를 선택합니다.
 - 미발견 기본 몬스터 9종은 각각의 실루엣, 미발견 GHOST 3칸은 공통 `ghost_unknown` 이미지를 보여줍니다.
 - 플레이어에게 시작/채굴/검증 단계의 **실제 추첨 등급·확률·GHOST 인정 조건**을 노출하지 않습니다.
 - 완료 응답의 `speciesId`가 백엔드의 `grade-element` 형식이고 응답의 등급·속성과 일치하면 해당 일러스트를 보여줍니다. 아직 매핑할 수 없는 종은 이미지 영역을 숨깁니다.
@@ -75,7 +78,16 @@
 
 - Android 프로젝트의 확정 `applicationId`와 최초 프로젝트 소유자.
 - Android Core의 UI 상태 전달 방식 (동일 Activity 접근/StateFlow 대신 Java listener 등).
-- 실제 서버 DTO와 화면 UI DTO 사이 변환 어댑터, 요청별 `requestId` 관리.
-- `speciesId`, `slotId`, `displayName` 매핑 테이블. 디자인 이름은 가칭.
 
 **보안:** Research API 키, 로그인 토큰, 서버 비밀번호를 XML/Java/PR에 작성하지 마세요. 테스트에서 실제 장치·Research 업로드/보상 지급을 수행하지 않습니다.
+
+## 길들이기 및 타격 연출 (2026-12-11)
+
+- `HP_ZERO_VERIFYING`에서만 종과 무관한 공통 실루엣을 반복 표시한다. 검증 시간, 엄격 GPS 조건, GHOST 조건을 화면에 노출하거나 UI 타이머로 완료하지 않는다.
+- Core가 바로 `EVIDENCE_SUBMITTING`을 전달하면 길들이기를 생략한다. 다른 제출/처리 상태로 전환되면 반복 연출을 중지한다.
+- 해당 세션에서 실루엣을 표시했던 경우에만 `FAILED` / `CANCELLED` / `EXPIRED`에서 도망 연출을 표시한다. GPS 품질 저하와 통신 오류만으로 이 상태를 만들지 않는다.
+- 실제 몬스터 공개는 기존 `COMPLETED`와 동일 세션의 확정 보상 조건을 유지한다.
+- `CoreUiAdapter`는 `CoreSessionController.onAdvertisement()`의 `AdResult.strikeCue`가 있을 때만 UI 타격 함수를 호출한다. 적격 판정/간격 제한은 Core가 담당하며 UI는 HP를 차감하지 않는다. Backend API 변경은 없다.
+- 상점 설명은 기본 DPS Lv.1 1.0 / Lv.2 1.2 / Lv.3 1.4이며 채굴 HP는 기존 Core 표시값을 따른다.
+
+기기 확인 시 개발 화면에서 ACTIVE → HP_ZERO_VERIFYING → EVIDENCE_SUBMITTING → COMPLETION_PENDING 순서로 전환하여 반복 중지와 하단 탐험 목록 복귀를 확인한다. HP_ZERO_VERIFYING 이후 FAILED/CANCELLED/EXPIRED는 도망을, ACTIVE에서 바로 종료하면 일반 종료를 표시해야 한다. 실제 GPS/BLE 및 서버 보상 흐름은 실기기 연동 검증이 필요하다.

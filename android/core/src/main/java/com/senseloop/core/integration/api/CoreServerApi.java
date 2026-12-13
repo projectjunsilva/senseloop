@@ -1,5 +1,6 @@
 package com.senseloop.core.integration.api;
 
+import com.senseloop.core.session.api.ResearchUploadDto;
 import com.senseloop.core.session.queue.EventResult;
 
 import java.util.List;
@@ -21,6 +22,9 @@ public interface CoreServerApi {
     /** GET /api/v1/me/game */
     ApiResult<GameStateDto> getGame();
 
+    /** POST /api/v1/attempts/{sessionId}/research-upload-status */
+    ApiResult<ResearchUploadDto> reportResearchUpload(String sessionId, String reportId, ResearchUploadDto upload);
+
     /** POST /api/v1/attempts (201이면 SessionView + sensorBinding + settings) */
     ApiResult<SessionViewDto> startAttempt(StartAttemptRequest request);
 
@@ -38,4 +42,10 @@ public interface CoreServerApi {
 
     /** POST /api/v1/attempts/{sessionId}/cancel */
     ApiResult<SessionViewDto> cancel(String sessionId, CancelRequest request);
+
+    /**
+     * POST /api/v1/attempts/{sessionId}/terminations — 본문은 FieldSessionEngine.terminationJson()이 만든 문자열.
+     * 성공하면 200 SessionView(status=FAILED, reasonCode=종료 사유). 같은 requestId·같은 본문이면 서버가 원결과를 돌려준다.
+     */
+    ApiResult<SessionViewDto> terminate(String sessionId, String terminationJson);
 }

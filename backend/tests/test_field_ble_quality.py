@@ -33,14 +33,14 @@ def binding(sensor=SENSOR, name=None, kind="GENERAL"):
     return {"labId": sensor, "bleName": name or sensor, "packetType": kind}
 
 
-def event(event_id, minute, *, observed=None, temp=2000, gas=500, bound=None, **extra):
+def event(event_id, minute, *, observed=None, temp=2000, gas=500, humidity=4000, bound=None, **extra):
     bound = bound or binding()
     stamp = at(minute)
     epoch = int(stamp.timestamp())
     if bound["packetType"] == "GENERAL":
         raw = struct.pack("<Hhi", gas, temp, epoch)
     else:
-        raw = struct.pack("<hHBHHI", temp, 4000, 1, 10, gas, epoch)
+        raw = struct.pack("<hHBHHI", temp, humidity, 1, 10, gas, epoch)
     field = b"\x16\x1a\x18" + raw
     return {
         "eventId": event_id, "sensorId": bound["labId"], "phase": "ACTIVE",
@@ -94,6 +94,24 @@ class FieldBleQualityRuleTest(unittest.TestCase):
             self.assertEqual("ECO2", row.gas_kind)
         self.assertIsNone(assessment(0, temp=0, bound=binding("sensor 33", "opensrc5", "OPENSRC")).temperature.error)
         self.assertIsNone(assessment(0, temp=0, bound=binding("sensor 31")).temperature.error)
+
+    def test_humidity_zero_is_field_specific_and_honors_registered_scope(self):
+        bound = binding("sensor 31", "opensrc3", "OPENSRC")
+        zero = assessment(0, humidity=0, bound=bound)
+        self.assertEqual("KNOWN_ZERO", zero.humidity.error)
+        self.assertEqual(20, zero.usable_value("TEMP"))
+        self.assertEqual(500, zero.usable_value("ECO2"))
+        self.assertIsNotNone(zero.measured_at)
+        self.assertEqual("NOT_CHECKED", assessment(0, humidity=4000, bound=bound).humidity.error)
+        self.assertIsNone(assessment(0).humidity)
+        other = binding("sensor 33", "opensrc5", "OPENSRC")
+        payload = event("zero", 0, humidity=0, bound=other)
+        self.assertEqual("NOT_CHECKED", assess_ble_quality(payload, other, "session").humidity.error)
+        interval = (at(0).isoformat(timespec="microseconds"), at(1).isoformat(timespec="microseconds"))
+        rules = {("sensor 33", "ble", "HUMIDITY"): [interval]}
+        self.assertEqual("KNOWN_ZERO", assess_ble_quality(payload, other, "session", zero_rules=rules).humidity.error)
+        repaired = event("repaired", 1, humidity=0, bound=other)
+        self.assertEqual("NOT_CHECKED", assess_ble_quality(repaired, other, "session", zero_rules=rules).humidity.error)
 
     def test_partial_field_error_preserves_other_field(self):
         replay = self.replay([assessment(0, temp=-5000)])
@@ -235,11 +253,11 @@ class FieldBleQualityDatabaseTest(unittest.TestCase):
         with closing(sqlite3.connect(self.path)) as db:
             return read_field_evidence(db, as_of=at(minute), sensors=(SENSOR,))[SENSOR]
 
-    def html(self, minute=100, need="ALL"):
+    def html(self, minute=100, need="ALL", panel="quality"):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = at(minute)
-            return endpoint(sensor=SENSOR, need=need, _=None).body.decode()
+            return endpoint(sensor=SENSOR, need=need, panel=panel, _=None).body.decode()
 
     def test_only_persisted_qualified_active_target_samples_and_as_of(self):
         self.store(event("one", 0, temp=-5000))
@@ -270,10 +288,11 @@ class FieldBleQualityDatabaseTest(unittest.TestCase):
         self.assertIn("센서 1대", html)
         self.assertIn("s1/raw-2", html)
         self.assertIn("센서 읽기 실패", html)
-        self.assertIn("Direct 품질 근거 부족", html)
-        self.assertIn("Mobile 품질 근거 부족", html)
+        overview = self.html(need="HIGH", panel="overview")
+        self.assertIn("Direct 품질 근거 부족", overview)
+        self.assertIn("Mobile 품질 근거 부족", overview)
         self.assertIn("완료 이력 없음", html)
-        self.assertNotIn("현장 BLE 품질 근거 부족", html)
+        self.assertNotIn("현장 BLE 품질 근거 부족", overview)
         self.assertEqual(before, self.path.read_bytes())
         for n in (3, 4, 5):
             self.store(event(f"recovered-{n}", n))
@@ -289,7 +308,7 @@ class FieldBleQualityDatabaseTest(unittest.TestCase):
         field = self.read()
         self.assertIsNone(field.ble_quality)
         self.assertEqual(NOW, field.last_ble_observed_at)
-        self.assertIn("현장 BLE 품질 근거 부족", self.html())
+        self.assertIn("현장 BLE 품질 근거 부족", self.html(panel="overview"))
 
     def test_stale_time_and_field_warning_are_separate(self):
         self.store(event("stale", -60, observed=0, temp=-5000))
