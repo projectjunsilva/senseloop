@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from admin_auth import AdminError, authenticated_session
+from admin_campus_map import ASPECT_RATIO, TILE_ORIGIN, TILES_HTML, position
 from admin_measurement_history import render_measurement_history
 from admin_field_missions import render_field_mission_details
 from admin_quality_view import reason_label, render_quality_detail
@@ -26,6 +27,7 @@ from analysis_snapshot import CHECKPOINT_ERRORS, configured_max_sync_lag, evalua
 from measurement_quality_store import read_recent_quality_transitions
 from direct_history_pipeline import KST
 from direct_status import DIRECT_ABSENCE_SECONDS
+from map_read_model import coordinate_info
 from research_map import read_map_snapshot
 from sensor_measurement_history import read_direct_measurement_history, read_measurement_history
 from sensor_analysis.history import canonical_sensor, number
@@ -359,6 +361,56 @@ def render_board(rows, query, selected):
     return '<nav class="board" aria-label="번호순 센서 바로가기">' + "".join(tiles) + "</nav>"
 
 
+def render_campus_map(rows, map_snapshot, query, selected):
+    pins = []
+    counts = Counter()
+    for row in sort_rows(rows, "sensor"):
+        info = coordinate_info(map_snapshot, row.sensor)
+        if info["coordinateStatus"] != "AVAILABLE":
+            counts["unavailable"] += 1
+            continue
+        point = position(info["latitude"], info["longitude"])
+        if point is None:
+            counts["outside"] += 1
+            continue
+        x, y = point
+        label = f"{row.sensor} · {STATE_NAMES[row.state]}"
+        current = ' aria-current="true"' if row.sensor == selected else ""
+        pins.append(
+            f'<a class="campus-pin {row.state.lower()}" href="{admin_link(query, row.sensor)}"'
+            f' style="--pin-x:{x:.4f}%;--pin-y:{y:.4f}%"'
+            f' aria-label="{label}" title="{label}"{current}>{row.sensor.split()[-1]}</a>'
+        )
+        counts[row.state] += 1
+
+    header = (
+        '<section class="card campus-map" aria-labelledby="campus-map-title">'
+        '<div class="campus-map-head"><h3 id="campus-map-title">캠퍼스 지도</h3>'
+        f'<p class="muted">지도에 {len(pins)}대 / 조회 결과 {len(rows)}대'
+        + (f' · 좌표 미확인 {counts["unavailable"]}대' if counts["unavailable"] else "")
+        + (f' · 지도 범위 밖 {counts["outside"]}대' if counts["outside"] else "")
+        + "</p></div>"
+    )
+    if not pins:
+        return header + '<p class="muted">현재 조회 결과에 지도에 표시할 수 있는 센서가 없습니다.</p></section>'
+
+    legend = "".join(
+        f'<li class="{key.lower()}"><span>{name}</span><strong>{counts[key]}대</strong></li>'
+        for key, name in STATE_NAMES.items()
+    )
+    return (
+        header + '<div class="campus-map-body">'
+        f'<div class="campus-map-viewport" style="aspect-ratio:{ASPECT_RATIO:.6f}">'
+        f'<div class="campus-basemap" aria-hidden="true">{TILES_HTML}</div>'
+        '<span class="campus-north" aria-hidden="true">↑ N</span>'
+        f'<nav aria-label="지도에서 센서 열기">{"".join(pins)}</nav>'
+        '<a class="campus-map-credit" href="https://www.openstreetmap.org/copyright">'
+        '© OpenStreetMap contributors</a></div>'
+        f'<ul class="campus-map-legend" aria-label="지도에 표시한 센서 상태별 개수">{legend}</ul>'
+        '</div></section>'
+    )
+
+
 def render_field_summary(field, checkpoint_note, ble_observed, last_completed, gap):
     ble = field.ble_measurement
     if field.ble_checkpoint_error:
@@ -636,6 +688,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 attention_count=sum(state in ("INSPECTION_CANDIDATE", "CAUTION") for state in all_states),
                 state_stats=render_state_stats(all_states),
                 board=render_board(listed, sensor_query, selected),
+                campus_map=render_campus_map(listed, map_snapshot, sensor_query, selected),
                 pager=render_pager(ordered, selected, navigation),
                 applied=render_applied(dict(navigation, sensor=selected) if selected else query),
                 state_counts=render_state_counts(listed),
@@ -652,7 +705,9 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             ),
             headers={
                 "Cache-Control": "no-store",
-                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+                "Content-Security-Policy": f"default-src 'none'; img-src {TILE_ORIGIN}; "
+                                           "style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+                "Referrer-Policy": "strict-origin-when-cross-origin",
                 "X-Content-Type-Options": "nosniff",
             },
         )

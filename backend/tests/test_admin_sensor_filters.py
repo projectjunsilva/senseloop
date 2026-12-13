@@ -11,10 +11,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+from admin_campus_map import EAST, NORTH, SOUTH, WEST, position
 from admin_sensor_view import SensorListRow, create_admin_router, sort_rows
 from direct_history_pipeline import collect_direct_window
 from field_ble_quality_store import refresh_field_ble_checkpoints
-from research_map import MapClient, sync_map
+from research_map import MapClient, MapFetchError, sync_map
 from test_ble_measurement_time import binding, event
 from sensor_read_model import DirectSnapshot
 from test_sensor_read_model import HistorySource
@@ -99,6 +100,54 @@ class AdminSensorFiltersTest(unittest.TestCase):
         page = self.page(state="PENDING", need="HIGH")
         self.assertIn("센서 0대 / 전체 34대", page)
         self.assertIn("조건에 맞는 센서가 없습니다.", page)
+
+    def test_campus_map_renders_cached_coordinates_with_list_states_and_filters(self):
+        def location(number, latitude, longitude, mode="direct"):
+            return {
+                "sensor": sensor(number), "mode": mode, "latitude": latitude, "longitude": longitude,
+            }
+
+        client = Mock(spec=MapClient)
+        client.fetch.return_value = [
+            location(2, 36.628, 127.457),
+            location(5, 36.627, 127.459, "mobile"),
+            location(6, 36.629, 127.460),
+            location(3, 36.627, 127.456),
+            location(3, 36.630, 127.462, "mobile"),
+            location(4, 36.680, 127.457),
+            location(7, 0, 0),
+        ]
+        sync_map(self.path, client, clock=lambda: NOW)
+        client.fetch.side_effect = MapFetchError("MAP_CONNECTION_FAILED")
+        sync_map(self.path, client, clock=lambda: NOW + timedelta(minutes=1))
+        self.before = self.path.read_bytes()
+
+        page = self.page(sensor=sensor(2))
+        self.assertLess(page.index('class="board"'), page.index('id="campus-map-title"'))
+        self.assertLess(page.index('id="campus-map-title"'), page.index('class="filters"'))
+        self.assertIn("지도에 3대 / 조회 결과 34대 · 좌표 미확인 30대 · 지도 범위 밖 1대", page)
+        self.assertIn("© OpenStreetMap contributors", page)
+        pins = re.findall(r'<a class="campus-pin ([^"]+)" href="([^"]+)"[^>]+>(\d+)</a>', page)
+        self.assertEqual(["02", "05", "06"], [number for _, _, number in pins])
+        for state, href, number in pins:
+            self.assertIn(f'class="state {state}"', self.rows(page)[f"sensor {number}"])
+            self.assertEqual([f"sensor {number}"], parse_qs(urlsplit(unescape(href)).query)["sensor"])
+        self.assertRegex(page, r'<a class="campus-pin caution"[^>]+aria-current="true">02</a>')
+
+        filtered = self.page(state="CAUTION")
+        self.assertRegex(filtered, r'<a class="campus-pin caution"[^>]+state=CAUTION[^>]+>02</a>')
+        self.assertNotIn('class="campus-pin pending"', filtered)
+        self.assertNotIn('class="campus-pin inspection_candidate"', filtered)
+
+    def test_campus_map_with_no_coordinates_does_not_load_tiles(self):
+        page = self.page()
+        self.assertIn("현재 조회 결과에 지도에 표시할 수 있는 센서가 없습니다.", page)
+        self.assertNotIn("tile.openstreetmap.org", page)
+        self.assertEqual((0, 0), position(NORTH, WEST))
+        x, y = position(SOUTH, EAST)
+        self.assertAlmostEqual(100, x)
+        self.assertAlmostEqual(100, y)
+        self.assertIsNone(position(NORTH + 0.001, WEST))
 
     def test_admin_displays_confirmed_long_absence_and_map_only_warning(self):
         collect_direct_window(
