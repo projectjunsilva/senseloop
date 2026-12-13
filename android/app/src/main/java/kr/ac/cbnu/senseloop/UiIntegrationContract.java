@@ -136,6 +136,7 @@ public interface UiIntegrationContract {
         public final boolean eligible;
         public final long cooldownRemainingMs;
         public final String listId;
+        public final Double latitude, longitude;
         public MissionItem(String sensorId, String locationName, String participationMode,
                            String unavailableReason, Integer recommendationScore,
                            boolean eligible, long cooldownRemainingMs) {
@@ -145,11 +146,19 @@ public interface UiIntegrationContract {
         public MissionItem(String sensorId, String locationName, String participationMode,
                            String unavailableReason, Integer recommendationScore,
                            boolean eligible, long cooldownRemainingMs, String listId) {
+            this(sensorId, locationName, participationMode, unavailableReason, recommendationScore,
+                    eligible, cooldownRemainingMs, listId, null, null);
+        }
+        public MissionItem(String sensorId, String locationName, String participationMode,
+                           String unavailableReason, Integer recommendationScore,
+                           boolean eligible, long cooldownRemainingMs, String listId,
+                           Double latitude, Double longitude) {
             this.sensorId = sensorId; this.locationName = locationName;
             this.participationMode = participationMode; this.unavailableReason = unavailableReason;
             this.recommendationScore = recommendationScore; this.eligible = eligible;
             this.cooldownRemainingMs = cooldownRemainingMs;
             this.listId = listId;
+            this.latitude = latitude; this.longitude = longitude;
         }
     }
 

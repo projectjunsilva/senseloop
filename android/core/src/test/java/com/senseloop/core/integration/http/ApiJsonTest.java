@@ -41,6 +41,21 @@ public class ApiJsonTest {
         assertTrue(start.contains("\"listId\":\"" + listId + "\""));
     }
 
+    @Test public void missionsKeepOptionalInstallationCoordinates() {
+        var missions = ApiJson.missions("""
+                {"items":[{"sensorId":"sensor 07","locationName":"도서관 뒷편",
+                    "participationMode":"RECOMMENDED","eligible":true,"cooldownRemainingMs":0,
+                    "latitude":36.628895,"longitude":127.457839},
+                    {"sensorId":"sensor 34","locationName":"sensor 34",
+                    "participationMode":"UNAVAILABLE","eligible":false,"cooldownRemainingMs":0,
+                    "latitude":null,"longitude":null}]}
+                """);
+        assertEquals(Double.valueOf(36.628895), missions.get(0).latitude);
+        assertEquals(Double.valueOf(127.457839), missions.get(0).longitude);
+        assertNull(missions.get(1).latitude);
+        assertNull(missions.get(1).longitude);
+    }
+
     @Test public void gpsBodyHasAllSixKeysInOrder() {
         String json = ApiJson.gpsBody(new GpsAuthRequest("r1", 36.628, 127.457, 12.5,
                 "2026-11-22T06:00:10.123Z", 1200));
