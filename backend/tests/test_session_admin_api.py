@@ -48,6 +48,7 @@ class SessionAndAdminApiTest(TestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict("os.environ", {
             "SENSELOOP_DB": str(Path(folder) / "session.sqlite"),
+            "SENSELOOP_DEMO_MISSIONS": "1",
             "SENSELOOP_TOKEN_KEY": KEY, "ADMIN_ID": "fixture-admin",
             "SENSELOOP_ADMIN_PASSWORD_HASH": ADMIN_HASH,
         }))
@@ -1663,6 +1664,73 @@ print(json.dumps([[response.status_code, response.json()] for response in respon
         detail = self.client.get("/admin/attempts/" + session).json()
         self.assertEqual(first["listId"], detail["startSnapshot"]["selection"]["listId"])
         self.assertEqual([], self.client.get("/admin/audit/temperature").json()["items"])
+
+    def test_default_missions_use_cached_installation_coordinates(self):
+        self.enterContext(patch.dict("os.environ", {
+            "SENSELOOP_DEMO_MISSIONS": "0", "SENSELOOP_SENSOR_REGISTRY": "",
+        }))
+        unavailable = {"sensor 11", "sensor 19", "sensor 24", "sensor 25", "sensor 27", "sensor 30", "sensor 34"}
+        expected = {f"sensor {number:02d}" for number in range(1, 35)} - unavailable
+        client = Mock()
+        client.fetch.return_value = [
+            {"sensor": sensor, "mode": "mobile" if sensor == "sensor 32" else "direct",
+             "latitude": 36.628, "longitude": 127.459, "fresh": False}
+            for sensor in sorted(expected)
+        ] + [
+            {"sensor": "sensor 11", "mode": "direct", "latitude": 0, "longitude": 0},
+            {"sensor": "sensor 19", "mode": "direct", "latitude": 36.628, "longitude": 127.459},
+            {"sensor": "sensor 19", "mode": "mobile", "latitude": 36.629, "longitude": 127.459},
+        ]
+
+        def missions(view):
+            response = self.client.get(f"/api/v1/missions?view={view}", headers=self.player)
+            self.assertEqual(200, response.status_code, response.text)
+            return response.json()
+
+        self.assertEqual([], missions("recommended")["items"])
+        self.assertEqual([], missions("manual")["items"])
+        sync_map(database_path(), client, clock=lambda: self.clock)
+        with closing(open_database()) as db, db:
+            db.execute("INSERT INTO sensor_operations VALUES (?, ?, ?, ?, ?, ?)",
+                       ("sensor 32", "INSPECTION_PENDING", 0, "현장 확인", "1", self.clock.isoformat()))
+
+        recommended = missions("recommended")
+        manual = missions("manual")
+        candidates = recommended["items"] + manual["items"]
+        self.assertEqual(len(expected), len(candidates))
+        self.assertEqual(expected, {item["sensorId"] for item in candidates if item["eligible"]})
+        direct_pick = next(item for item in manual["items"] if item["sensorId"] == "sensor 32")
+        self.assertEqual("테니스장 앞", direct_pick["locationName"])
+
+        denied = self.client.post("/api/v1/attempts", headers=self.player, json={
+            "requestId": str(uuid4()), "sensorId": "sensor 34", "coreRuleVersion": "ghost-core-v2",
+        })
+        self.assertEqual(409, denied.status_code)
+        self.assertEqual("MISSION_UNAVAILABLE", denied.json()["error"]["code"])
+
+        with closing(open_database()) as db, db:
+            db.execute("INSERT INTO sensor_operations VALUES (?, ?, ?, ?, ?, ?)",
+                       ("sensor 20", "UNAVAILABLE", 1, "안전 제한", "1", self.clock.isoformat()))
+        blocked = self.client.post("/api/v1/attempts", headers=self.player, json={
+            "requestId": str(uuid4()), "sensorId": "sensor 20", "coreRuleVersion": "ghost-core-v2",
+        })
+        self.assertEqual(409, blocked.status_code)
+        self.assertEqual("MISSION_UNAVAILABLE", blocked.json()["error"]["code"])
+
+        allowed = self.client.post("/api/v1/attempts", headers=self.player, json={
+            "requestId": str(uuid4()), "sensorId": "sensor 32",
+            "coreRuleVersion": "ghost-core-v2", "listId": manual["listId"],
+        })
+        self.assertEqual(201, allowed.status_code, allowed.text)
+        session = allowed.json()
+        binding = session["sensorBinding"]
+        self.assertEqual(("opensrc4", 36.628, 127.459),
+                         (binding["bleName"], binding["latitude"], binding["longitude"]))
+        gps = self.client.post(f"/api/v1/attempts/{session['sessionId']}/gps", headers=self.player,
+                               json={**self.gps_payload(), "latitude": 36.628, "longitude": 127.459})
+        self.assertEqual(200, gps.status_code, gps.text)
+        self.assertEqual("ACTIVE", gps.json()["status"])
+        client.fetch.assert_called_once()
 
     def test_map_template_and_gps_use_only_approved_current_installation_coordinates(self):
         template = Path(__file__).resolve().parents[1] / "sensor_registry.map.example.json"

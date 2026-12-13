@@ -17,6 +17,7 @@ class GameEconomyTest(TestCase):
         folder = self.enterContext(TemporaryDirectory())
         self.enterContext(patch.dict("os.environ", {
             "SENSELOOP_DB": str(Path(folder) / "economy.sqlite3"),
+            "SENSELOOP_DEMO_MISSIONS": "1",
             "SENSELOOP_TOKEN_KEY": "fixture-only-economy-test-key-000000000",
         }))
         self.clock = datetime(2026, 12, 10, 9, tzinfo=timezone.utc)
