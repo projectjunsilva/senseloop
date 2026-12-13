@@ -22,9 +22,10 @@ from admin_measurement_history import render_measurement_history
 from admin_field_missions import render_field_mission_details
 from admin_quality_view import reason_label, render_quality_detail
 from analysis_policy import SETTINGS, AnalysisPolicyMismatch
-from analysis_snapshot import CHECKPOINT_ERRORS, configured_max_sync_lag, evaluate_sensor, read_analysis_inputs
+from analysis_snapshot import CHECKPOINT_ERRORS, configured_max_sync_lag, evaluate_sensor, mode_label, read_analysis_inputs
 from measurement_quality_store import read_recent_quality_transitions
 from direct_history_pipeline import KST
+from direct_status import DIRECT_ABSENCE_SECONDS
 from research_map import read_map_snapshot
 from sensor_measurement_history import read_direct_measurement_history, read_measurement_history
 from sensor_analysis.history import canonical_sensor, number
@@ -59,6 +60,7 @@ def threshold_label(seconds):
 REASON_NAMES = {
     "DIRECT_DELAYED": f"Direct 지연 · {threshold_label(SETTINGS.direct_delayed_seconds)} 이상",
     "DIRECT_STALE": f"Direct 장시간 미갱신 · {threshold_label(SETTINGS.direct_stale_seconds)} 이상",
+    "DIRECT_LONG_ABSENCE": "Direct 36시간 이상 미수신 확인",
     "BLE_NO_OBSERVATION_SINGLE": "적격 BLE 미수신",
     "BLE_NO_OBSERVATION_REPEATED": "독립 반복 BLE 미수신",
     "BLE_DATA_STALE": f"BLE 측정 노후 · 관측 당시 {threshold_label(SETTINGS.ble_stale_seconds)} 이상",
@@ -97,7 +99,7 @@ STATE_OPTIONS = {"ALL": "전체", **STATE_NAMES}
 REASON_OPTIONS = {
     "ALL": "전체",
     **{code: REASON_NAMES[code] for code in (
-        "DIRECT_DELAYED", "DIRECT_STALE", "BLE_NO_OBSERVATION_SINGLE",
+        "DIRECT_DELAYED", "DIRECT_STALE", "DIRECT_LONG_ABSENCE", "BLE_NO_OBSERVATION_SINGLE",
         "BLE_NO_OBSERVATION_REPEATED", "BLE_DATA_STALE",
     )},
     "MEASUREMENT_ERROR": "일시 측정 오류 (모든 경로)",
@@ -216,7 +218,7 @@ def render_findings(labels, empty_label):
     return '<ul class="findings">' + "".join(f"<li>{label}</li>" for label in labels) + "</ul>"
 
 
-def map_direct_display(snapshot, sensor, now):
+def map_direct_display(snapshot, sensor, now, history):
     row = snapshot["sensors"][sensor]["direct"]
     if row is None:
         return "측정값 없음", "Map 응답에 Direct 측정 없음" if snapshot["last_success_at"] else "Map 조회 대기"
@@ -233,6 +235,14 @@ def map_direct_display(snapshot, sensor, now):
         labels.append("보존된 값")
     if measured_at and (now - measured_at >= timedelta(minutes=5) or row["source_fresh"] is False):
         labels.append("이전 측정")
+    if history.map_conflict:
+        labels.append("Map·History 불일치")
+    elif (history.absence_since is None and measured_at
+          and now - measured_at >= timedelta(seconds=DIRECT_ABSENCE_SECONDS)
+          and snapshot["latest_available"] and row["present_in_latest_success"]
+          and timedelta(0) <= now - datetime.fromisoformat(snapshot["last_success_at"]) <= timedelta(minutes=5)):
+        history_recent = history.last_direct_at and now - history.last_direct_at < timedelta(seconds=DIRECT_ABSENCE_SECONDS)
+        labels.append("Map·History 불일치" if history_recent else "확인 필요 · Map 장기 미갱신, History 확인 대기")
     return values or "측정값 없음", " · ".join(labels)
 
 
@@ -401,7 +411,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
         _: str | None = Depends(authenticate_dashboard),
         state: Literal["ALL", "NORMAL", "CAUTION", "INSPECTION_CANDIDATE", "PENDING"] = "ALL",
         reason: Literal[
-            "ALL", "DIRECT_DELAYED", "DIRECT_STALE", "BLE_NO_OBSERVATION_SINGLE",
+            "ALL", "DIRECT_DELAYED", "DIRECT_STALE", "DIRECT_LONG_ABSENCE", "BLE_NO_OBSERVATION_SINGLE",
             "BLE_NO_OBSERVATION_REPEATED", "BLE_DATA_STALE", "MEASUREMENT_ERROR",
             "PERSISTENT_MEASUREMENT_ERROR", "TIMESTAMP_ERROR",
         ] = "ALL",
@@ -497,18 +507,26 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
         selected_detail = ""
         for sensor_id, status in direct.items():
             field = fields[sensor_id]
-            map_direct = map_direct_display(map_snapshot, sensor_id, now)
+            map_direct = map_direct_display(map_snapshot, sensor_id, now, status)
             assessment = evaluate_sensor(sensor_id, status, field, quality)
             quality_reasons = assessment.quality_reasons
             missing = [item.label for item in assessment.missing]
             state, level = assessment.state, assessment.need
             if level == "HIGH":
                 high_count += 1
-            labels = [display_reason(reason) for reason in (status.reason, field.ble_reason, field.ble_data_reason) if reason]
+            labels = [display_reason(reason) for reason in (status.reported_reason, field.ble_reason, field.ble_data_reason) if reason]
+            if status.absence_since is not None:
+                duration = threshold_label(int(status.reported_age.total_seconds()))
+                labels[0] += f" · 확인 범위 {duration} · {display_time(status.coverage_end_at)} KST까지"
             labels += [escape(reason_label(scope, reason.code)) for scope, reason in quality_reasons]
             empty_label = "현재 확인된 Research 활성 사유 없음" if field.ble_checkpoint_error else "확인된 활성 사유 없음"
             findings = render_findings(labels, empty_label)
             ble_note = '<small class="warning">현장 BLE 판정 보류</small>' if field.ble_checkpoint_error else ""
+            pending_note = ""
+            if state == "PENDING":
+                paths = dict.fromkeys(mode_label(item.mode) for item in assessment.missing if item.mode)
+                if paths:
+                    pending_note = f'<small>{escape(" · ".join(paths))} 근거 부족</small>'
             ble_observed = ("판정 보류" if field.ble_checkpoint_error
                             else display_time(field.last_ble_observed_at))
             direct_sync = (
@@ -539,7 +557,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                     sensor_id, state, level, query, active_panel, panel_contents,
                 )
             active_reasons = frozenset(
-                code for code in (status.reason, field.ble_reason, field.ble_data_reason,
+                code for code in (status.reported_reason, field.ble_reason, field.ble_data_reason,
                                   *(item.code for _, item in quality_reasons)) if code
             )
             sync_class = "warning" if not status.latest_available and status.last_direct_at else "muted"
@@ -548,7 +566,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 f'<tr><th scope="row"><a href="{admin_link(sensor_query, sensor_id)}">{sensor_id}</a></th>'
                 f'<td><span class="state {state.lower()}">{STATE_NAMES[state]}</span></td>'
                 f"<td>{LEVEL_NAMES[level]}</td>"
-                f'<td><span class="compact-label" aria-hidden="true">활성 사유</span>{findings}{ble_note}</td>'
+                f'<td><span class="compact-label" aria-hidden="true">활성 사유</span>{findings}{ble_note}{pending_note}</td>'
                 '<td><span class="compact-label" aria-hidden="true">Direct 측정</span>'
                 f'<strong>{escape(map_direct[0])}</strong><small>Map · {escape(map_direct[1])}</small>'
                 f'<small class="{sync_class}">History · {display_time(status.last_direct_at)} · {direct_sync}</small></td>'
@@ -574,6 +592,13 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
         map_note = f"연구실 최신 Direct (Map) · {map_status}"
         if last_map_success:
             map_note += f" · 마지막 조회 성공 {display_time(datetime.fromisoformat(last_map_success))} KST"
+        latest_coverage = max((s.coverage_end_at for s in direct.values() if s.coverage_end_at), default=None)
+        history_note = f"Direct History · 조회 완료 범위 {display_time(latest_coverage)}"
+        if latest_coverage is not None:
+            history_note += " KST까지"
+        delayed = sum(s.unavailable_reason == "HISTORY_SYNC_DELAYED" for s in direct.values())
+        if delayed:
+            history_note += f" · 조회 지연 {delayed}대"
         return HTMLResponse(
             template.substitute(
                 logout=(
@@ -590,7 +615,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 state_counts=render_state_counts(listed),
                 checkpoint_class="warning" if checkpoint_error is not None else "muted",
                 evaluated_at=display_time(now), ble_checkpoint_note=escape(checkpoint_note), rows=rows,
-                map_note=escape(map_note),
+                map_note=escape(map_note), history_note=escape(history_note),
                 need_options=options_html(NEED_OPTIONS, query["need"]),
                 state_options=options_html(STATE_OPTIONS, query["state"]),
                 reason_options=options_html(REASON_OPTIONS, query["reason"]),

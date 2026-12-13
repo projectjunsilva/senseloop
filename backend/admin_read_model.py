@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from analysis_policy import SETTINGS
 from analysis_snapshot import configured_max_sync_lag, evaluate_sensor, read_analysis_inputs
+from direct_status import DIRECT_ABSENCE_RULE_VERSION, DirectReason
 from field_ble_quality_store import decode_field_ble_assessment
 from sensor_analysis.ble_quality import assess_ble_quality
 from history_database import connect_history_database
@@ -63,14 +64,14 @@ def views_from_inputs(direct, fields, quality, *, known_issues=None):
         assessment = evaluate_sensor(sensor, snapshot, field, quality)
         missing = [item.label for item in assessment.missing]
         reasons = []
-        if snapshot.reason:
-            stale = snapshot.reason == "DIRECT_STALE"
-            threshold = SETTINGS.direct_stale_seconds if stale else SETTINGS.direct_delayed_seconds
-            since = snapshot.last_direct_at + timedelta(seconds=threshold) if snapshot.last_direct_at else None
+        if (reason := snapshot.reported_reason) is not None:
+            threshold = reason.threshold_seconds
+            anchor = snapshot.absence_since if reason == DirectReason.LONG_ABSENCE else snapshot.last_direct_at
+            since = anchor + timedelta(seconds=threshold) if anchor else None
             # The history window ends before the collector finishes its HTTP request.
-            actual = snapshot.confirmed_age.total_seconds() if snapshot.confirmed_age is not None else None
-            reasons.append(reason_detail(snapshot.reason, since, snapshot.checked_at,
-                                         ANALYSIS_RULE_VERSION, actual, threshold, "s"))
+            actual = snapshot.reported_age.total_seconds() if snapshot.reported_age is not None else None
+            version = DIRECT_ABSENCE_RULE_VERSION if reason == DirectReason.LONG_ABSENCE else ANALYSIS_RULE_VERSION
+            reasons.append(reason_detail(reason, since, snapshot.checked_at, version, actual, threshold, "s"))
         if field.ble_reason:
             reasons.append(reason_detail(field.ble_reason, None, field.ble_checkpoint_at,
                                          ANALYSIS_RULE_VERSION))

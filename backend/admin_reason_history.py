@@ -20,6 +20,7 @@ PERIODS = {"7": "최근 7일", "30": "최근 30일", "90": "최근 90일", "ALL"
 CODES = {
     "DIRECT_DELAYED": "Direct 지연",
     "DIRECT_STALE": "Direct 장시간 미갱신",
+    "DIRECT_LONG_ABSENCE": "Direct 36시간 이상 미수신 확인",
     "BLE_NO_OBSERVATION_SINGLE": "적격 BLE 미수신",
     "BLE_NO_OBSERVATION_REPEATED": "독립 반복 BLE 미수신",
     "BLE_DATA_STALE": "BLE 측정 노후",
@@ -37,6 +38,7 @@ ACTIONS = {"ACTIVATED": "활성", "IMPORTED_UNCONFIRMED": "확인 보류 상태�
            "RECONFIRMED": "재확인 / 근거 갱신", "UNCONFIRMED": "확인 보류",
            "CLEARED": "사유 종료"}
 CAUSES = {"PROMOTED_TO_DIRECT_STALE": "장시간 미갱신으로 승격",
+          "PROMOTED_TO_DIRECT_LONG_ABSENCE": "36시간 이상 미수신으로 승격",
           "PROMOTED_TO_REPEATED": "독립 반복 미수신으로 승격",
           "NEW_VALID_DIRECT": "새 유효 Direct 측정",
           "NEW_QUALIFIED_OBSERVATION": "새 적격 BLE 관측",

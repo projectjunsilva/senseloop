@@ -18,7 +18,9 @@ from known_sensor_issues import apply_registered_zero_rules, read_registered_zer
 from measurement_quality_store import (
     initialize_quality_path, prepare_quality_storage, store_completed_quality_window,
 )
-from sensor_analysis.history import assess_history, canonical_sensor, history_row_fingerprint
+from sensor_analysis.history import (
+    assess_history, canonical_sensor, history_row_fingerprint, measurement_time,
+)
 from worker_lock import HistoryOwnerUnavailable, history_owner
 
 
@@ -113,11 +115,10 @@ def first_assessment(db, row, window_key, page_number, row_index, evaluated_at, 
     return checked.sensor, checked.mode, measured_at, errors
 
 
-def latest_contiguous_measurement(db, sensor, window_key, checked_at):
+def latest_contiguous_measurement(db, sensor, window_key, checked_at, latest=None):
     """Walk backward through completed coverage without crossing an unchecked interval."""
     _, _, start, end = json.loads(window_key)
     covered_from = datetime.fromisoformat(start)
-    latest = None
     for prior_start, prior_end, measured in db.execute(
         """SELECT json_extract(window_key, '$[2]'), end_at, last_direct_at
            FROM direct_history_windows
@@ -137,8 +138,7 @@ def latest_contiguous_measurement(db, sensor, window_key, checked_at):
 
 
 def completed_result(db, sensor, window_key, measured_at, checked_at, previous_reason):
-    if measured_at is None:
-        measured_at = latest_contiguous_measurement(db, sensor, window_key, checked_at)
+    measured_at = latest_contiguous_measurement(db, sensor, window_key, checked_at, measured_at)
     _, _, _, end = json.loads(window_key)
     # Only the interval ending at end is verified. Request and storage latency
     # after that boundary does not provide evidence of a sensor gap.
@@ -147,6 +147,59 @@ def completed_result(db, sensor, window_key, measured_at, checked_at, previous_r
         latest_available=True, previous_reason=previous_reason,
     )
     return DirectHistoryResult(sensor, True, status, checked_at, measured_at)
+
+
+def direct_scope(row):
+    mode = row.get("mode")
+    return canonical_sensor(row.get("sensor")), mode.strip().lower() if isinstance(mode, str) else None
+
+
+def direct_gap_start(db, sensor, cutoff, end, as_of):
+    """Prove a continuous period from complete source pages for this sensor."""
+    covered_from = end
+    for key, end_text, checked_text in db.execute(
+        """SELECT window_key, end_at, checked_at FROM direct_history_windows
+           WHERE sensor=? AND end_at>? AND end_at<=? AND checked_at<=?
+           ORDER BY end_at DESC""",
+        (sensor, cutoff.isoformat(), end.isoformat(), as_of.isoformat()),
+    ):
+        window_end = datetime.fromisoformat(end_text)
+        if window_end < covered_from:
+            break
+        namespace, owner, left, right = json.loads(key)
+        if namespace != "direct-analysis-v1" or owner != sensor or right != end_text:
+            continue
+        left = datetime.fromisoformat(left)
+        checked = datetime.fromisoformat(checked_text)
+        final = False
+        usable = True
+        for expected, (page, payload, cursor) in enumerate(db.execute(
+            """SELECT page_number, rows_json, next_cursor FROM history_sync_pages
+               WHERE window_key=? ORDER BY page_number""", (key,),
+        ), 1):
+            if page != expected or final:
+                usable = False
+                break
+            final = cursor is None
+            try:
+                rows = json.loads(payload)
+            except (ValueError, TypeError, RecursionError):
+                usable = False
+                break
+            if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
+                usable = False
+                break
+            for raw in rows:
+                measured_at, error = measurement_time(raw.get("timestamp"), checked)
+                if direct_scope(raw) != (sensor, "direct") or error or not left <= measured_at <= cutoff:
+                    usable = False
+                    break
+            if not usable:
+                break
+        if not usable or not final:
+            return None
+        covered_from = min(covered_from, left)
+    return covered_from if covered_from <= cutoff else None
 
 
 def saved_result(db, sensor, window_key, row):
@@ -210,10 +263,20 @@ def collect_direct_window(
     previous_reason = previous_result.status.reason if previous_result is not None else None
 
     def fetch_page(cursor):
-        return client.fetch_page(
+        page = client.fetch_page(
             sensor=sensor_id, mode="direct", cursor=cursor,
             start=start.astimezone(KST).isoformat(), end=end.astimezone(KST).isoformat(),
         )
+        if isinstance(page, dict):
+            requested = (sensor_id, "direct")
+            if direct_scope({"sensor": sensor_id, "mode": "direct", **page}) != requested:
+                raise ValueError("History response does not match the Direct query.")
+            rows = page.get("rows")
+            if rows and isinstance(rows, list) and all(isinstance(row, dict) for row in rows):
+                scopes = {direct_scope(row) for row in rows}
+                if requested not in scopes and all(owner and mode for owner, mode in scopes):
+                    raise ValueError("History page contains only rows outside the Direct query.")
+        return page
 
     def store_assessments(db, page_number, rows):
         require_policy(db)

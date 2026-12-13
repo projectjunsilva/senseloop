@@ -4,9 +4,11 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import Mock
 
 from direct_history_pipeline import collect_direct_window
 from direct_status import DirectReason
+from research_map import MapClient, sync_map
 from sensor_read_model import read_direct_snapshots, read_field_evidence, summarize_confirmed_reasons
 
 
@@ -98,6 +100,62 @@ class SensorReadModelTest(unittest.TestCase):
         self.assertEqual("HISTORY_SYNC_DELAYED", snapshot.unavailable_reason)
         self.assertIsNone(snapshot.reason)
         self.assertIsNone(snapshot.need_level)
+
+    def test_empty_history_requires_36_hours_of_continuous_verified_coverage(self):
+        boundary = NOW - timedelta(hours=36)
+        midpoint = boundary + timedelta(hours=12)
+        begin_latest = midpoint + timedelta(hours=1)
+        self.collect(NOW, [], start=begin_latest)
+        self.collect(midpoint, [], start=boundary, now=NOW)
+        self.assertIsNone(self.snapshot(NOW).absence_since)
+        self.collect(begin_latest, [], start=midpoint, now=NOW)
+        confirmed = self.snapshot(NOW)
+        self.assertEqual(boundary, confirmed.absence_since)
+        self.assertIsNone(confirmed.last_direct_at)
+        self.assertEqual(DirectReason.LONG_ABSENCE, confirmed.reported_reason)
+        self.assertEqual(("INSPECTION_CANDIDATE", "HIGH"), summarize_confirmed_reasons(
+            confirmed, read_field_evidence(self.db, as_of=NOW, sensors=(SENSOR,))[SENSOR],
+            missing_inputs=("BLE",),
+        ))
+        self.assertIsNone(self.snapshot(NOW + timedelta(hours=3)).absence_since)
+
+        next_hour = NOW + timedelta(hours=1)
+        self.collect(next_hour, [], start=boundary + timedelta(hours=1, microseconds=1))
+        with self.db:
+            self.db.execute("DELETE FROM direct_history_windows WHERE end_at < ?",
+                            (next_hour.isoformat(),))
+        self.assertIsNone(self.snapshot(next_hour).absence_since)
+
+    def test_empty_history_conflicts_with_a_recent_direct_map_row(self):
+        self.collect(NOW, [], start=NOW - timedelta(hours=37))
+        client = Mock(spec=MapClient)
+        client.fetch.return_value = [{
+            "sensor": SENSOR, "mode": "direct", "time": (NOW - timedelta(minutes=3)).isoformat(),
+            "temperature": 18, "co2": 506, "fresh": True,
+        }]
+        sync_map(self.path, client, clock=lambda: NOW)
+        row = self.snapshot(NOW)
+        self.assertTrue(row.map_conflict)
+        self.assertIsNone(row.absence_since)
+
+    def test_recovery_and_wrong_sensor_response_do_not_create_absence(self):
+        start = NOW - timedelta(hours=36)
+        wrong = {"sensor": "sensor 09", "mode": "direct", "timestamp": (NOW - timedelta(minutes=2)).timestamp()}
+        self.assertEqual("INVALID_HISTORY_RESPONSE", self.collect(NOW, [wrong], start=start).error)
+        invalid_time = {**wrong, "sensor": SENSOR, "timestamp": "invalid"}
+        self.assertTrue(self.collect(NOW, [invalid_time], start=start).complete)
+        self.assertIsNone(self.snapshot(NOW).absence_since)
+
+    def test_overlapping_complete_window_keeps_latest_measurement(self):
+        recent = NOW - timedelta(minutes=40)
+        older = NOW - timedelta(hours=2)
+        def reading(stamp):
+            return {"sensor": SENSOR, "mode": "direct", "timestamp": stamp.timestamp(), "temp": 17, "co2": 500}
+        self.collect(NOW - timedelta(minutes=30), [reading(recent)], start=NOW - timedelta(hours=3))
+        self.collect(NOW, [reading(older)], start=NOW - timedelta(hours=3))
+        row = self.snapshot(NOW)
+        self.assertEqual(recent, row.last_direct_at)
+        self.assertEqual(DirectReason.DELAYED, row.reason)
 
     def test_positive_observation_and_finalized_field_gap_are_independent(self):
         self.db.executescript("""

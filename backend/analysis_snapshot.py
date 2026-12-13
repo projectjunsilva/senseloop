@@ -11,6 +11,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Callable
 
 from direct_history_pipeline import utc
+from direct_status import DEFAULT_HISTORY_LAG, DIRECT_ABSENCE_RULE_VERSION, DirectReason
 from known_sensor_issues import active_issue_scopes
 from measurement_quality_store import StoredQuality, read_quality_checkpoints
 from sensor_analysis.history import SENSORS
@@ -36,7 +37,7 @@ MODES = ("direct", "mobile", "ble")
 def configured_max_sync_lag() -> timedelta | None:
     raw = os.environ.get("SENSELOOP_DIRECT_MAX_LAG_SECONDS")
     seconds = int(raw) if raw is not None else SETTINGS.direct_max_sync_lag_seconds
-    lag = timedelta(seconds=seconds) if seconds is not None else None
+    lag = timedelta(seconds=seconds) if seconds is not None else DEFAULT_HISTORY_LAG
     if lag is not None and lag <= timedelta(0):
         raise ValueError("Sync lag must be positive.")
     return lag
@@ -108,6 +109,8 @@ def evaluate_sensor(sensor, direct: DirectSnapshot, field: FieldEvidence, qualit
     if not direct.latest_available or direct.last_direct_at is None:
         missing.append(MissingInput("LATEST_DIRECT_UNCONFIRMED", "최신 Direct 자료", "direct",
                                     detail=direct.unavailable_reason))
+    if direct.map_conflict:
+        missing.append(MissingInput("DIRECT_SOURCE_CONFLICT", "Map·History Direct 측정 불일치", "direct"))
     if field.ble_checkpoint_error is not None:
         label = CHECKPOINT_ERRORS.get(field.ble_checkpoint_error, "체크포인트 확인 필요")
         missing.append(MissingInput("BLE_CHECKPOINT_UNAVAILABLE", "현장 BLE 판정 보류 · " + label,
@@ -152,11 +155,14 @@ def active_reasons(direct: DirectSnapshot, field: FieldEvidence, assessment: Sen
                         "need": need, "state": state, "activated_at": iso(activated),
                         "confirmed_at": iso(confirmed), "rule_version": version, "evidence": evidence})
 
-    if direct.reason is not None:
-        add(direct.reason.value, "direct", direct.need_level, "CAUTION", version=ANALYSIS_RULE_VERSION,
-            evidence={"last_measured_at": iso(direct.last_direct_at),
-                      "checked_at": iso(direct.checked_at), "latest_available": direct.latest_available,
-                      "threshold_seconds": SETTINGS.direct_stale_seconds if direct.reason.value == "DIRECT_STALE" else SETTINGS.direct_delayed_seconds})
+    if (reason := direct.reported_reason) is not None:
+        outage = reason == DirectReason.LONG_ABSENCE
+        add(reason.value, "direct", "HIGH" if outage else direct.need_level,
+            "INSPECTION_CANDIDATE" if outage else "CAUTION",
+            version=DIRECT_ABSENCE_RULE_VERSION if outage else ANALYSIS_RULE_VERSION,
+            evidence={"last_measured_at": iso(direct.last_direct_at), "absence_since": iso(direct.absence_since),
+                      "coverage_end_at": iso(direct.coverage_end_at), "checked_at": iso(direct.checked_at),
+                      "latest_available": direct.latest_available, "threshold_seconds": reason.threshold_seconds})
     if field.ble_reason:
         repeated = field.ble_reason == "BLE_NO_OBSERVATION_REPEATED"
         add(field.ble_reason, "ble", "HIGH" if repeated else "MEDIUM",
@@ -202,6 +208,9 @@ def export_sensor(sensor, direct, field, quality, assessment, *, known_issues=()
         "direct": {
             "latest_available": direct.latest_available,
             "last_measured_at": iso(direct.last_direct_at),
+            "coverage_end_at": iso(direct.coverage_end_at),
+            "absence_since": iso(direct.absence_since),
+            "map_conflict": direct.map_conflict,
             "checked_at": iso(direct.checked_at),
             "failed_at": iso(direct.failed_at),
             "unavailable_reason": direct.unavailable_reason,

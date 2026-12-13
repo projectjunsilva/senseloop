@@ -4,10 +4,23 @@ from enum import Enum
 
 from analysis_policy import SETTINGS
 
+DIRECT_ABSENCE_SECONDS = 36 * 3600
+DIRECT_ABSENCE_RULE_VERSION = "direct-absence-36h-v1"
+DEFAULT_HISTORY_LAG = timedelta(hours=2)
+
 
 class DirectReason(str, Enum):
     DELAYED = "DIRECT_DELAYED"
     STALE = "DIRECT_STALE"
+    LONG_ABSENCE = "DIRECT_LONG_ABSENCE"
+
+    @property
+    def threshold_seconds(self):
+        return {
+            self.DELAYED: SETTINGS.direct_delayed_seconds,
+            self.STALE: SETTINGS.direct_stale_seconds,
+            self.LONG_ABSENCE: DIRECT_ABSENCE_SECONDS,
+        }[self]
 
 
 @dataclass(frozen=True)

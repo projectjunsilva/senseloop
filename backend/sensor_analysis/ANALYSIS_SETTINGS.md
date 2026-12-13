@@ -16,7 +16,7 @@
 | negative_window_seconds | 86400 | 인정 미수신 실제 수행 창 |
 | negative_independent_seconds | 21600 | 같은 사용자 독립 수행 간격 |
 | comparison_tolerance_seconds | 60 | Direct/Mobile 최근접 비교 허용폭 |
-| direct_max_sync_lag_seconds | null | 최신 조회 지연 경계(기존 환경변수 우선) |
+| direct_max_sync_lag_seconds | null | null은 운영 기본 2시간 사용. 최신 History 조회 지연 경계(기존 환경변수 우선) |
 | history_interval_seconds | 3600 | Direct/Mobile 수집 주기(초). 이전 설정이 더 짧아도 최소 1시간을 적용한다. |
 | map_interval_seconds | 60 | map 수집 워커 기본 주기 |
 | reevaluation_interval_seconds | 60 | 재평가 워커 연동 후 사용 |
