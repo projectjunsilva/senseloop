@@ -146,16 +146,17 @@ python -c 'from getpass import getpass; from secrets import token_bytes; from ad
 ## 실측 센서 위치와 게임 연동
 
 조교가 안내한 `GET /sensor/api/map`의 `latitude`와 `longitude`를 설치 좌표로 사용합니다.
-[34개 센서 등록 예시](sensor_registry.map.example.json)를 운영 설정 폴더에 복사합니다.
 센서 공용 API v4 부록 B에 명시된 5개 장소명을 반영했으며 나머지 29개는 센서 ID로 표시합니다.
-예시 파일은 모든 센서의 접근을 꺼 둡니다. [지도 캐시 점검](deploy/RESEARCH_MAP.md#센서-설치-좌표-확인) 후
-현장 접근이 가능한 센서만 `accessAllowed`를 `true`로 바꿉니다.
+기본 탐험 목록은 [지도 캐시](deploy/RESEARCH_MAP.md#센서-설치-좌표-확인)의 마지막 성공 응답에서
+유효한 좌표가 확인된 관리 대상 센서를 사용합니다. 센서별 운영 상태와 안전 제한은 그대로 적용됩니다.
+로컬 개발용 샘플 미션은 `SENSELOOP_DEMO_MISSIONS=1`을 설정해 사용할 수 있습니다.
 
-API 서비스의 `SENSELOOP_SENSOR_REGISTRY`에 팀에서 확인한 센서 위치 JSON 파일 경로를 지정합니다.
+팀에서 확인한 좌표나 별도의 접근 제한을 적용하려면 API 서비스의 `SENSELOOP_SENSOR_REGISTRY`에
+[34개 센서 등록 예시](sensor_registry.map.example.json)를 바탕으로 작성한 JSON 파일 경로를 지정합니다.
+예시 파일에서는 센서 접근이 기본적으로 꺼져 있으며 현장 접근이 가능한 센서의 `accessAllowed`를 `true`로 바꿉니다.
 형식은 `sensorId`, `locationName`, `latitude`, `longitude`를 담은 객체의 배열입니다.
 센서 ID는 `sensor 01`부터 `sensor 34`까지 사용합니다.
 등록하지 않았거나 좌표를 확보하지 못한 센서는 목록에 참여 불가로 표시합니다.
-위치 파일을 지정하기 전에는 개발용 미션 목록이 나옵니다.
 
 현장 접근을 확인한 센서의 두 좌표를 `null`로 두고 `useMapCoordinates: true`를 지정하면
 같은 SQLite에 저장된 map 좌표를 사용할 수 있습니다. 팀 확인 좌표를 넣은 센서에는 그 좌표를 우선 적용합니다.
