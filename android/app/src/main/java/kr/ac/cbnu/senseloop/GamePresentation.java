@@ -42,6 +42,16 @@ public final class GamePresentation {
         return reward.balanceConfirmed ? reward.committedBalanceUnits : null;
     }
 
+    public static String elementLabel(String element) {
+        return switch (String.valueOf(element)) {
+            case "FIRE" -> "불";
+            case "ICE" -> "얼음";
+            case "EARTH" -> "땅";
+            case "GHOST" -> "고스트";
+            default -> "속성 미확인";
+        };
+    }
+
     public static String rewardDetails(RewardSummary reward) {
         String grade = switch (String.valueOf(reward.grade)) {
             case "NORMAL" -> "일반";
@@ -49,14 +59,7 @@ public final class GamePresentation {
             case "LEGEND" -> "레전드";
             default -> "등급 미확인";
         };
-        String element = switch (String.valueOf(reward.element)) {
-            case "FIRE" -> "불";
-            case "ICE" -> "얼음";
-            case "EARTH" -> "땅";
-            case "GHOST" -> "고스트";
-            default -> "속성 미확인";
-        };
-        StringJoiner lines = new StringJoiner("\n").add(grade + " · " + element);
+        StringJoiner lines = new StringJoiner("\n").add(grade + " · " + elementLabel(reward.element));
         StringJoiner grants = new StringJoiner("  ·  ").setEmptyValue("추가 보너스 없음");
         if (reward.collectionBonusUnits > 0) grants.add("수집 성공 +" + formatCoins(reward.collectionBonusUnits));
         if (reward.fieldGapBonusUnits > 0) grants.add("공백 해소 +" + formatCoins(reward.fieldGapBonusUnits));

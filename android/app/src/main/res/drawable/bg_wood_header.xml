@@ -1,0 +1,6 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:gravity="bottom" android:height="3dp"><shape android:shape="rectangle"><solid android:color="@color/ink" /><corners android:radius="0dp" /></shape></item>
+    <item android:left="0dp" android:top="0dp" android:right="0dp" android:bottom="3dp"><bitmap android:src="@drawable/tex_wood_grain" android:tileMode="repeat" /></item>
+    <item android:top="0dp" android:gravity="top" android:height="3dp"><shape android:shape="rectangle"><solid android:color="@color/wood_light" /><corners android:radius="0dp" /></shape></item>
+    <item android:bottom="3dp" android:gravity="bottom" android:height="4dp"><shape android:shape="rectangle"><solid android:color="@color/wood_dark" /><corners android:radius="0dp" /></shape></item>
+</layer-list>

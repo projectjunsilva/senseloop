@@ -1,18 +1,138 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/background">
-  <ScrollView android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-      <include layout="@layout/view_game_hud" />
-      <TextView style="@style/PlayHeading" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="start" android:layout_marginTop="10dp" android:text="알을 발견했어요!" android:padding="0dp" />
-      <TextView android:id="@+id/txtMiningPlace" style="@style/PlayCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:gravity="center" android:background="@drawable/bg_panel" android:padding="10dp" />
-      <FrameLayout android:layout_width="match_parent" android:layout_height="290dp" android:layout_marginTop="14dp">
-        <ImageView android:id="@+id/imgEgg" android:layout_width="224dp" android:layout_height="224dp" android:layout_gravity="center|bottom" android:background="@drawable/bg_egg_glow" android:contentDescription="채굴 중인 알" android:padding="14dp" android:scaleType="fitCenter" android:src="@drawable/egg_0" android:layout_marginBottom="12dp" />
-        <ImageView android:id="@+id/imgMiningPickaxe" android:layout_width="74dp" android:layout_height="74dp" android:layout_gravity="bottom|center_horizontal" android:layout_marginLeft="72dp" android:layout_marginBottom="92dp" android:contentDescription="곡괭이" android:scaleType="fitCenter" android:src="@drawable/pickaxe_1" />
-      </FrameLayout>
-      <TextView android:id="@+id/txtMiningGuidance" style="@style/UiSectionTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="16dp" android:gravity="center" android:accessibilityLiveRegion="polite" android:background="@drawable/bg_panel" android:padding="10dp" />
-      <ProgressBar android:id="@+id/progressHp" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="20dp" android:layout_marginTop="8dp" android:progressDrawable="@drawable/progress_sunny" android:progressTint="@null" android:contentDescription="알 채굴 진행도" />
-      <TextView android:id="@+id/txtActiveTimer" style="@style/PlayCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:gravity="center" android:visibility="gone" android:background="@drawable/bg_panel" android:padding="10dp" android:fontFamily="sans-serif-rounded" />
-      <Button android:id="@+id/btnPreviewMine" style="@style/UiPrimaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="곡괭이로 두드리기" android:visibility="gone" />
-      <Button android:id="@+id/btnMiningCancel" style="@style/UiSecondaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="탐험 그만두기" />
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/bg_wood_header" android:gravity="center_vertical" android:orientation="horizontal"
+        android:paddingStart="14dp" android:paddingTop="12dp" android:paddingEnd="14dp" android:paddingBottom="15dp">
+        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:orientation="vertical">
+            <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Small"
+                android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:fontFamily="sans-serif" android:text="탐험 중" android:textSize="13sp" android:textStyle="bold" />
+            <kr.ac.cbnu.senseloop.OutlineTextView android:id="@+id/txtMiningPlace" style="@style/WoodTitle"
+                android:layout_width="wrap_content" android:layout_height="wrap_content" android:accessibilityHeading="true" />
+        </LinearLayout>
+        <include layout="@layout/view_timer_pit" />
     </LinearLayout>
-  </ScrollView>
-</FrameLayout>
+
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:fillViewport="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingStart="14dp" android:paddingTop="14dp"
+            android:paddingEnd="14dp" android:paddingBottom="16dp">
+
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:gravity="center_vertical" android:orientation="horizontal">
+                <ImageView android:layout_width="30dp" android:layout_height="30dp"
+                    android:importantForAccessibility="no" android:src="@drawable/egg_0" />
+                <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Small"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:layout_marginStart="8dp" android:text="알 HP" android:textSize="19sp" />
+                <kr.ac.cbnu.senseloop.OutlineTextView android:id="@+id/txtMiningHp" style="@style/WoodTitle.Small"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="22sp" />
+            </LinearLayout>
+
+            <FrameLayout android:layout_width="match_parent" android:layout_height="28dp"
+                android:layout_marginTop="6dp" android:background="@drawable/progress_hp_frame" android:padding="7dp">
+                <ProgressBar android:id="@+id/progressHp" style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:contentDescription="알 HP" android:progressDrawable="@drawable/progress_hp" />
+                <!-- Tick marks every 20% -->
+                <LinearLayout android:layout_width="match_parent" android:layout_height="match_parent"
+                    android:importantForAccessibility="no" android:orientation="horizontal">
+                    <Space android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+                    <View android:layout_width="2dp" android:layout_height="match_parent" android:background="#592B1A10" />
+                    <Space android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+                    <View android:layout_width="2dp" android:layout_height="match_parent" android:background="#592B1A10" />
+                    <Space android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+                    <View android:layout_width="2dp" android:layout_height="match_parent" android:background="#592B1A10" />
+                    <Space android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+                    <View android:layout_width="2dp" android:layout_height="match_parent" android:background="#592B1A10" />
+                    <Space android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <FrameLayout android:layout_width="match_parent" android:layout_height="262dp"
+                android:clipChildren="false">
+                <View android:layout_width="252dp" android:layout_height="252dp"
+                    android:layout_gravity="center_horizontal" android:background="@drawable/bg_stage_halo" />
+                <View android:layout_width="190dp" android:layout_height="32dp"
+                    android:layout_gravity="center_horizontal" android:layout_marginTop="222dp"
+                    android:background="@drawable/bg_ground_shadow" />
+                <ImageView android:id="@+id/imgEgg"
+                    android:layout_width="214dp" android:layout_height="214dp"
+                    android:layout_gravity="center_horizontal" android:layout_marginTop="18dp"
+                    android:contentDescription="채굴 중인 알" android:scaleType="fitCenter" android:src="@drawable/egg_0" />
+                <ImageView android:id="@+id/imgMiningBurst"
+                    android:layout_width="60dp" android:layout_height="60dp"
+                    android:layout_gravity="center_horizontal" android:layout_marginStart="40dp" android:layout_marginTop="52dp"
+                    android:alpha="0" android:importantForAccessibility="no" android:src="@drawable/ic_impact_burst" />
+                <ImageView android:id="@+id/imgMiningPickaxe"
+                    android:layout_width="112dp" android:layout_height="112dp"
+                    android:layout_gravity="top|end" android:layout_marginTop="20dp" android:layout_marginEnd="8dp"
+                    android:contentDescription="곡괭이" android:rotation="-24" android:scaleType="fitCenter"
+                    android:src="@drawable/pickaxe_1" />
+                <kr.ac.cbnu.senseloop.OutlineTextView android:id="@+id/txtMiningDamage" style="@style/WoodTitle.Gold"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="30dp" android:layout_marginTop="66dp"
+                    android:alpha="0" android:importantForAccessibility="no" android:textSize="38sp" />
+            </FrameLayout>
+
+            <kr.ac.cbnu.senseloop.OutlineTextView android:id="@+id/txtMiningPower" style="@style/WoodTitle.Small"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:fontFamily="sans-serif" android:gravity="center" android:textSize="15sp" android:textStyle="bold" />
+
+            <!-- Exploration status panel with its plaque -->
+            <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="8dp">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp" android:background="@drawable/panel_cream" android:orientation="vertical"
+                    android:paddingStart="14dp" android:paddingTop="24dp" android:paddingEnd="14dp" android:paddingBottom="14dp">
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center_vertical" android:orientation="horizontal">
+                        <ImageView android:layout_width="32dp" android:layout_height="32dp"
+                            android:importantForAccessibility="no" android:src="@drawable/icon_gps" />
+                        <TextView android:id="@+id/txtMiningLocation" style="@style/WoodBody"
+                            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                            android:layout_marginStart="10dp" android:accessibilityLiveRegion="polite" android:textStyle="bold" />
+                    </LinearLayout>
+
+                    <View android:layout_width="match_parent" android:layout_height="2dp"
+                        android:layout_marginTop="10dp" android:layout_marginBottom="10dp" android:background="@color/cream_dark" />
+
+                    <LinearLayout android:id="@+id/signalSteps"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:clipChildren="false" android:orientation="horizontal">
+                        <ImageView android:layout_width="32dp" android:layout_height="32dp"
+                            android:importantForAccessibility="no" android:src="@drawable/icon_ble" />
+                        <include android:id="@+id/stepFound" layout="@layout/view_signal_step" />
+                        <include android:id="@+id/stepRead" layout="@layout/view_signal_step" />
+                        <include android:id="@+id/stepMeasure" layout="@layout/view_signal_step" />
+                    </LinearLayout>
+
+                    <TextView android:id="@+id/txtMiningGuidance" style="@style/WoodNote"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="10dp" android:accessibilityLiveRegion="polite" />
+                </LinearLayout>
+
+                <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Small"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp" android:background="@drawable/panel_plaque"
+                    android:paddingStart="14dp" android:paddingTop="4dp" android:paddingEnd="14dp"
+                    android:paddingBottom="8dp" android:text="탐험 상태" android:textSize="16sp" />
+            </FrameLayout>
+        </LinearLayout>
+    </ScrollView>
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/bg_wood_bar" android:orientation="vertical"
+        android:paddingStart="14dp" android:paddingTop="15dp" android:paddingEnd="14dp" android:paddingBottom="16dp">
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnPreviewMine" style="@style/WoodButton"
+            android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginBottom="10dp"
+            android:text="곡괭이로 두드리기" android:visibility="gone" />
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnMiningCancel" style="@style/WoodButton.Red"
+            android:layout_width="match_parent" android:layout_height="52dp" android:text="탐험 그만두기" />
+    </LinearLayout>
+</LinearLayout>

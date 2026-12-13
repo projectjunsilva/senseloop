@@ -1,38 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent" android:layout_height="match_parent"
-    android:fillViewport="true">
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
 
-    <LinearLayout
-        android:layout_width="match_parent" android:layout_height="wrap_content"
-        android:orientation="vertical" android:padding="20dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/bg_wood_header" android:gravity="center_vertical"
+        android:paddingStart="14dp" android:paddingTop="14dp" android:paddingEnd="14dp" android:paddingBottom="17dp">
+        <kr.ac.cbnu.senseloop.OutlineTextView android:id="@+id/txtEndedHeading" style="@style/WoodTitle"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:accessibilityHeading="true" />
+    </LinearLayout>
 
-        <TextView
-            android:id="@+id/txtEndedHeading" style="@style/PlayHeading"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="12dp" android:gravity="center" />
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:fillViewport="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_horizontal" android:orientation="vertical"
+            android:paddingStart="14dp" android:paddingTop="14dp" android:paddingEnd="14dp" android:paddingBottom="16dp">
 
-        <ImageView
-            android:id="@+id/imgEndedMonster"
-            android:layout_width="148dp" android:layout_height="148dp"
-            android:layout_gravity="center" android:layout_marginTop="14dp"
-            android:background="@drawable/bg_egg_glow" android:importantForAccessibility="no"
-            android:padding="14dp" android:src="@drawable/egg_0" />
+            <FrameLayout android:layout_width="match_parent" android:layout_height="230dp">
+                <View android:layout_width="220dp" android:layout_height="220dp"
+                    android:layout_gravity="center_horizontal" android:background="@drawable/bg_stage_halo" />
+                <View android:layout_width="160dp" android:layout_height="28dp"
+                    android:layout_gravity="center_horizontal" android:layout_marginTop="194dp"
+                    android:background="@drawable/bg_ground_shadow" />
+                <ImageView android:id="@+id/imgEndedMonster" android:layout_width="176dp" android:layout_height="176dp"
+                    android:layout_gravity="center_horizontal" android:layout_marginTop="26dp"
+                    android:importantForAccessibility="no" android:scaleType="fitCenter" android:src="@drawable/egg_0" />
+            </FrameLayout>
 
-        <TextView
-            android:id="@+id/txtEndedGuidance" style="@style/UiText"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:layout_marginTop="12dp" android:layout_marginBottom="12dp"
-            android:gravity="center" />
+            <TextView android:id="@+id/txtEndedGuidance" style="@style/WoodBody"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="14dp" android:background="@drawable/panel_cream" android:gravity="center"
+                android:paddingStart="16dp" android:paddingTop="14dp" android:paddingEnd="16dp" android:paddingBottom="16dp" />
+        </LinearLayout>
+    </ScrollView>
 
-        <Button
-            android:id="@+id/btnEndedMissions" style="@style/UiPrimaryButton"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="다른 탐험 고르기" />
-
-        <Button
-            android:id="@+id/btnEndedRefresh" style="@style/UiSecondaryButton"
-            android:layout_width="match_parent" android:layout_height="wrap_content"
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/bg_wood_bar" android:orientation="vertical"
+        android:paddingStart="14dp" android:paddingTop="15dp" android:paddingEnd="14dp" android:paddingBottom="14dp">
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnEndedMissions" style="@style/WoodButton"
+            android:layout_width="match_parent" android:layout_height="56dp" android:text="다른 탐험 고르기" />
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnEndedRefresh" style="@style/WoodButton.Cream"
+            android:layout_width="match_parent" android:layout_height="52dp" android:layout_marginTop="10dp"
             android:text="결과 다시 확인" android:visibility="gone" />
     </LinearLayout>
-</ScrollView>
+</LinearLayout>

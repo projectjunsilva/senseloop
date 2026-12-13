@@ -1,0 +1,9 @@
+<!-- The face drops 3dp while pressed; the drawable removes the bottom lip at the same time. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_enabled="true" android:state_pressed="true">
+        <objectAnimator android:duration="60" android:propertyName="translationY" android:valueTo="3dp" android:valueType="floatType" />
+    </item>
+    <item>
+        <objectAnimator android:duration="90" android:propertyName="translationY" android:valueTo="0dp" android:valueType="floatType" />
+    </item>
+</selector>

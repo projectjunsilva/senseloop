@@ -1,90 +1,135 @@
-<resources>
-  <style name="Theme.SenseLoop.Base" parent="android:style/Theme.Material.Light.NoActionBar">
-    <item name="android:fontFamily">sans-serif</item>
-    <item name="android:windowLightStatusBar">true</item>
-    <item name="android:statusBarColor">@color/background</item>
-    <item name="android:navigationBarColor">@color/navy_deep</item>
-    <item name="android:windowBackground">@color/background</item>
-    <item name="android:windowActionModeOverlay">true</item>
-    <item name="android:colorAccent">@color/primary</item>
-  </style>
-  <style name="Theme.SenseLoop" parent="Theme.SenseLoop.Base" />
-  <style name="UiTitle">
-    <item name="android:textSize">26sp</item>
-    <item name="android:fontFamily">sans-serif-medium</item>
-    <item name="android:textColor">@color/navy</item>
-    <item name="android:letterSpacing">-0.025</item>
-    <item name="android:textStyle">bold</item>
-  </style>
-  <style name="PlayHeading" parent="UiTitle">
-    <item name="android:textSize">28sp</item>
-    <item name="android:lineSpacingExtra">4dp</item>
-    <item name="android:textStyle">bold</item>
-  </style>
-  <style name="UiSectionTitle">
-    <item name="android:textSize">18sp</item>
-    <item name="android:fontFamily">sans-serif-medium</item>
-    <item name="android:textColor">@color/navy</item>
-    <item name="android:letterSpacing">-0.015</item>
-    <item name="android:textStyle">bold</item>
-  </style>
-  <style name="UiText">
-    <item name="android:textSize">15sp</item>
-    <item name="android:textColor">@color/navy</item>
-    <item name="android:lineSpacingExtra">4dp</item>
-  </style>
-  <style name="UiNote">
-    <item name="android:textSize">13sp</item>
-    <item name="android:textColor">@color/soft</item>
-    <item name="android:lineSpacingExtra">3dp</item>
-  </style>
-  <style name="PlayCaption" parent="UiNote">
-    <item name="android:textSize">14sp</item>
-  </style>
-  <style name="UiPrimaryButton" parent="android:style/Widget.Material.Button">
-    <item name="android:background">@drawable/bg_button_primary</item>
-    <item name="android:backgroundTint">@null</item>
-    <item name="android:stateListAnimator">@animator/game_button_press</item>
-    <item name="android:elevation">0dp</item>
-    <item name="android:textColor">@color/button_primary_text</item>
-    <item name="android:fontFamily">sans-serif-medium</item>
-    <item name="android:textSize">17sp</item>
-    <item name="android:letterSpacing">0</item>
-    <item name="android:textAllCaps">false</item>
-    <item name="android:minHeight">60dp</item>
-    <item name="android:paddingStart">20dp</item>
-    <item name="android:paddingEnd">20dp</item>
-    <item name="android:layout_marginTop">6dp</item>
-    <item name="android:layout_marginBottom">6dp</item>
-    <item name="android:textStyle">bold</item>
-    <item name="android:paddingTop">10dp</item>
-    <item name="android:paddingBottom">14dp</item>
-    <item name="android:shadowColor">#00000000</item>
-    <item name="android:shadowDy">1</item>
-    <item name="android:shadowRadius">1</item>
-  </style>
-  <style name="UiSecondaryButton" parent="UiPrimaryButton">
-    <item name="android:backgroundTintMode">multiply</item>
-    <item name="android:background">@drawable/bg_button_secondary</item>
-    <item name="android:textColor">@color/button_secondary_text</item>
-    <item name="android:minHeight">52dp</item>
-    <item name="android:textSize">15sp</item>
-  </style>
-  <style name="UiNavButton" parent="android:style/Widget.Material.Button.Borderless">
-    <item name="android:background">@drawable/bg_nav_tile</item>
-    <item name="android:stateListAnimator">@animator/game_button_press</item>
-    <item name="android:elevation">0dp</item>
-    <item name="android:textColor">@color/soft</item>
-    <item name="android:textAllCaps">false</item>
-    <item name="android:textSize">13sp</item>
-    <item name="android:fontFamily">sans-serif</item>
-    <item name="android:letterSpacing">0</item>
-    <item name="android:minHeight">56dp</item>
-    <item name="android:textStyle">normal</item>
-  </style>
-  <style name="UiStatusLabel">
-    <item name="android:textSize">14sp</item>
-    <item name="android:fontFamily">sans-serif-medium</item>
-    <item name="android:textColor">@color/primary</item>
-  </style>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <style name="Theme.SenseLoop.Base" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans-serif</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:statusBarColor">@color/wood_nav</item>
+        <item name="android:navigationBarColor">@color/wood_nav</item>
+        <item name="android:windowBackground">@color/stage</item>
+        <item name="android:windowActionModeOverlay">true</item>
+        <item name="android:colorAccent">@color/btn_blue</item>
+        <item name="android:colorControlActivated">@color/btn_blue</item>
+    </style>
+    <style name="Theme.SenseLoop" parent="Theme.SenseLoop.Base" />
+
+    <!-- Wood dialog window: transparent so the cream panel draws its own frame. -->
+    <style name="Theme.SenseLoop.WoodDialog" parent="android:style/Theme.Material.Light.Dialog.NoActionBar">
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:backgroundDimAmount">0.55</item>
+        <item name="android:windowMinWidthMajor">88%</item>
+        <item name="android:windowMinWidthMinor">88%</item>
+        <item name="android:fontFamily">sans-serif</item>
+    </style>
+
+    <!-- Titles and numbers: Jua with the dark outline and drop shadow (OutlineTextView). -->
+    <style name="WoodTitle">
+        <item name="android:fontFamily">@font/jua</item>
+        <item name="android:textSize">26sp</item>
+        <item name="android:textColor">@color/white</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:paddingBottom">4dp</item>
+        <item name="android:paddingStart">2dp</item>
+        <item name="android:paddingEnd">2dp</item>
+        <item name="outlineColor">@color/ink</item>
+        <item name="outlineWidth">2dp</item>
+        <item name="outlineDrop">3.5dp</item>
+    </style>
+    <style name="WoodTitle.Large"><item name="android:textSize">30sp</item></style>
+    <style name="WoodTitle.Small">
+        <item name="android:textSize">18sp</item>
+        <item name="outlineWidth">1.5dp</item>
+        <item name="outlineDrop">2.5dp</item>
+    </style>
+    <style name="WoodTitle.Gold"><item name="android:textColor">@color/gold</item></style>
+    <style name="WoodTitle.GoldSmall" parent="WoodTitle.Small"><item name="android:textColor">@color/gold</item></style>
+
+    <!-- Jua without outline, for names on cream panels. -->
+    <style name="WoodHeading">
+        <item name="android:fontFamily">@font/jua</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textColor">@color/text_brown</item>
+        <item name="android:includeFontPadding">false</item>
+    </style>
+    <style name="WoodPitNumber" parent="WoodHeading">
+        <item name="android:textSize">17sp</item>
+        <item name="android:textColor">@color/white</item>
+    </style>
+
+    <style name="WoodBody">
+        <item name="android:textSize">15sp</item>
+        <item name="android:textColor">@color/text_brown</item>
+        <item name="android:lineSpacingExtra">4dp</item>
+    </style>
+    <style name="WoodNote">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textColor">@color/text_brown_soft</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+    </style>
+    <style name="WoodNote.Bold"><item name="android:textStyle">bold</item></style>
+    <style name="StageNote">
+        <item name="android:textSize">14sp</item>
+        <item name="android:textColor">#EEF2FA</item>
+        <item name="android:lineSpacingExtra">3dp</item>
+    </style>
+    <style name="PitLabel">
+        <item name="android:textSize">13sp</item>
+        <item name="android:textStyle">bold</item>
+        <item name="android:textColor">@color/cream</item>
+    </style>
+
+    <!-- Buttons (OutlineButton). Blue is the main action. -->
+    <style name="WoodButton" parent="android:style/Widget.Material.Button">
+        <item name="android:background">@drawable/btn_blue</item>
+        <item name="android:backgroundTint">@null</item>
+        <item name="android:stateListAnimator">@animator/wood_button_press</item>
+        <item name="android:elevation">0dp</item>
+        <item name="android:fontFamily">@font/jua</item>
+        <item name="android:textSize">20sp</item>
+        <item name="android:textColor">@color/wood_button_text</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:includeFontPadding">false</item>
+        <item name="android:minHeight">56dp</item>
+        <item name="android:minWidth">0dp</item>
+        <item name="android:paddingStart">16dp</item>
+        <item name="android:paddingEnd">16dp</item>
+        <item name="android:paddingTop">6dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:gravity">center</item>
+        <item name="outlineColor">@color/ink</item>
+        <item name="outlineWidth">1.5dp</item>
+        <item name="outlineDrop">2.5dp</item>
+    </style>
+    <style name="WoodButton.Red"><item name="android:background">@drawable/btn_red</item></style>
+    <!-- Cream buttons carry brown text without an outline. -->
+    <style name="WoodButton.Cream">
+        <item name="android:background">@drawable/btn_cream</item>
+        <item name="android:textColor">@color/text_brown</item>
+        <item name="outlineWidth">0dp</item>
+        <item name="outlineDrop">0dp</item>
+    </style>
+    <style name="WoodButton.Small">
+        <item name="android:textSize">17sp</item>
+        <item name="android:minHeight">46dp</item>
+    </style>
+    <style name="WoodButton.CreamSmall" parent="WoodButton.Cream">
+        <item name="android:textSize">16sp</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+    </style>
+
+    <!-- Tab inside the dark wood tab rail. -->
+    <style name="WoodTab" parent="WoodButton.Cream">
+        <item name="android:background">@drawable/tab_wood</item>
+        <item name="android:textColor">@color/wood_tab_text</item>
+        <item name="android:textSize">18sp</item>
+        <item name="android:minHeight">44dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">7dp</item>
+    </style>
+
+    <style name="NavLabel" parent="WoodTitle.Small">
+        <item name="android:textSize">17sp</item>
+    </style>
 </resources>
