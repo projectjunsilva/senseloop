@@ -9,10 +9,10 @@
     }
   },
   "layers": [
-    {"id": "outside", "type": "background", "paint": {"background-color": "#ffffff"}},
+    {"id": "outside", "type": "background", "paint": {"background-color": "#a9835c"}},
     {"id": "campus", "type": "fill", "source": "campus",
       "filter": ["==", ["get", "kind"], "campus"],
-      "paint": {"fill-color": "#eef2e8", "fill-outline-color": "#c7d6bf"}},
+      "paint": {"fill-color": "#eef2e8"}},
     {"id": "green", "type": "fill", "source": "campus",
       "filter": ["==", ["get", "kind"], "green"],
       "paint": {"fill-color": "#d6e7c9"}},
@@ -37,6 +37,10 @@
     {"id": "roads", "type": "line", "source": "campus",
       "filter": ["all", ["==", ["geometry-type"], "LineString"], ["==", ["get", "kind"], "road"]],
       "layout": {"line-cap": "round", "line-join": "round"},
-      "paint": {"line-color": "#fff5dc", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.8, 19, 6]}}
+      "paint": {"line-color": "#fff5dc", "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.8, 19, 6]}},
+    {"id": "campus-outline", "type": "line", "source": "campus",
+      "filter": ["==", ["get", "kind"], "campus"],
+      "layout": {"line-join": "round"},
+      "paint": {"line-color": "#23462f", "line-width": 2.5}}
   ]
 }
