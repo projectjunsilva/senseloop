@@ -139,6 +139,30 @@ public class HttpCoreServerApiTest {
         assertEquals(1, server.received().size());
     }
 
+    @Test public void rejectedResearchReportDoesNotBlockTheNextRevision() {
+        for (int denied : new int[]{401, 403, 404}) {
+            ReportStore store = new ReportStore();
+            AtomicLong clock = new AtomicLong();
+            ResearchStatusReporter reporter = new ResearchStatusReporter(store, api(), Runnable::run, clock::get);
+            store.entry = reportEntry(1, ResearchUpload.State.UNKNOWN, null);
+            server.enqueue(denied, "{}");
+            reporter.pump();
+            assertEquals("HTTP_" + denied, store.rejection);
+            assertEquals(1L, store.finished);
+
+            store.entry = reportEntry(2, ResearchUpload.State.UNKNOWN, null);
+            server.enqueue(200, "{\"currentResearchUpload\":{"
+                    + "\"clientUploadId\":\"upload-1\",\"measurementId\":\"sensor 07@1796530000\","
+                    + "\"measuredAt\":\"2026-12-06T04:06:40Z\",\"statusRevision\":2,\"status\":\"PENDING\","
+                    + "\"reportedAt\":\"2026-12-06T04:06:40.001Z\",\"recordId\":null}}");
+            clock.addAndGet(1000L);
+            reporter.pump();
+            assertEquals("REPORT_STATE_MISMATCH", store.rejection);
+            assertEquals(2L, store.finished);
+        }
+        assertEquals(6, server.received().size());
+    }
+
     // ------------------------------------------------------------------ 요청 모양
 
     @Test public void startAttempt_sendsPostWithBearerTokenAndExactJson() {

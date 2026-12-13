@@ -97,7 +97,12 @@ py -m analysis_recheck_worker --db ".\test.sqlite3" --interval-seconds 60 --poll
 ```
 
 항상 guard mode=rw로 열므로 DB가 없거나 실행 중 사라져도 새 파일을 만들지 않는다.
-로그는 평가 시각/센서 수/처리·보류 요청 수/상태 집계 및 BLE 오류 코드만 포함한다.
+전체 센서 평가를 커밋한 뒤 저장된 Direct 자료로 기능2의 온도 기준 발행 모듈을 호출한다.
+수집 워커가 중지된 상태에서도 KST 00:30·03:30 검사와 미발행 날짜의 정정 요청을 처리한다.
+개별 센서 이벤트와 유휴 폴링에서는 실행하지 않는다. 전체 평가 로그의
+`temperatureReview=CHECKED`는 검사가 끝났다는 뜻이며 실제 발행 결과는
+`game_temperature_evaluations`에서 확인한다. 검사 오류는 `DEFERRED`로 기록하고
+다음 전체 평가에서 재검사한다. 이 경우 `--once`는 종료 코드 1을 반환한다.
 실제 운영 OCI에서는 팀장이 다음을 확인하기 전 새 워커를 활성화하지 않는다.
 
 1. 같은 운영 SQLite 및 단일 분석 워커 소유권.

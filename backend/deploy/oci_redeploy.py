@@ -18,7 +18,10 @@ from pathlib import Path
 from deploy import oci_field_test as field
 
 
-PREVIOUS_RELEASE = "c05809b765687c0fab60980fafdf8a3c4a553dbc"
+PREVIOUS_RELEASES = {
+    "c05809b765687c0fab60980fafdf8a3c4a553dbc",
+    "8cf8d0f722109c274a1c9a12bca367576c6467c6",
+}
 HELPER_HASHES = {
     "8155475e242cf9f3cfe6c9f6ce3bae4326b8d797387f1e959f050588b7285541",
     "8e949f489295f88eb511d4f09816dafaad24b90053c77dffea51b27102373e2f",
@@ -138,7 +141,8 @@ def deploy(target):
     field.require(run("git", "rev-parse", "FETCH_HEAD") == target, "Fetched branch does not match the release SHA")
     previous = run("git", "rev-parse", "HEAD")
     log("CURRENT", previous, "TARGET", target)
-    field.require(previous in (PREVIOUS_RELEASE, target), "The server checkout differs from the verified prior release")
+    field.require(previous == target or previous in PREVIOUS_RELEASES,
+                  "The server checkout differs from the verified prior release")
     field.require(not run("git", "status", "--porcelain", "--untracked-files=no"), "Tracked changes in the OCI checkout")
     field.require(field.DB.is_file(), "Expected the existing OCI database")
     check_services()

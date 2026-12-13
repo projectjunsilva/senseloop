@@ -12,7 +12,7 @@ EnvironmentFile=/etc/senseloop/research-worker.env
 Environment=PYTHONUNBUFFERED=1
 ExecStart=/ABSOLUTE/PATH/TO/venv/bin/python -m direct_sync_worker --db /home/opc/senseloop-data/senseloop.sqlite3 --require-existing-db --interval-seconds 3600
 Restart=on-failure
-RestartSec=60
+RestartSec=3600
 
 [Install]
 WantedBy=multi-user.target

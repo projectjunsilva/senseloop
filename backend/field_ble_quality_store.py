@@ -89,12 +89,15 @@ def observation_rows(db, sensors, *, only_new=False):
     if not _exists(db, "observations") or not _exists(db, "attempts"):
         return ()
     marks = ",".join("?" for _ in sensors)
-    sources = ""
+    audited = _exists(db, "observation_audit")
+    audit_join = ("LEFT JOIN observation_audit v ON v.session_id=o.session_id AND v.event_id=o.event_id"
+                  if audited else "")
+    sources = ", v.verified_at" if audited else ", NULL"
     if only_new:
         compacted = ("""EXISTS (SELECT 1 FROM observation_raw_retention r
                         WHERE r.session_id=o.session_id AND r.event_id=o.event_id)"""
                      if retention_table_exists(db) else "0")
-        sources = f", o.event_id, {compacted}"
+        sources += f", o.event_id, {compacted}"
     anti_join = """
       AND NOT EXISTS (
         SELECT 1 FROM field_ble_inputs AS saved
@@ -103,6 +106,7 @@ def observation_rows(db, sensors, *, only_new=False):
     return db.execute(f"""SELECT a.sensor_id, a.session_id, o.payload,
                     json_extract(a.snapshot, '$.sensorBinding'){sources}
                 FROM observations o JOIN attempts a ON a.session_id=o.session_id
+                {audit_join}
                 WHERE a.sensor_id IN ({marks})
                   AND o.qualification='ACTIVE_QUALIFIED' AND o.reason IS NULL
                   AND json_extract(o.payload, '$.sensorId')=a.sensor_id
@@ -198,7 +202,7 @@ def decode_field_ble_assessment(payload):
                       source_fingerprint=item.get("source_fingerprint"))
 
 
-def _input(sensor, session, payload, binding, source_id, compacted, as_of, zero_rules):
+def _input(sensor, session, payload, binding, verified_at, source_id, compacted, as_of, zero_rules):
     if compacted:
         raise BleCheckpointIncompatible(
             "A retained field BLE input is missing its assessment ledger.", code="INCOMPLETE")
@@ -208,8 +212,8 @@ def _input(sensor, session, payload, binding, source_id, compacted, as_of, zero_
     if observed is None or observed > as_of or not isinstance(event_id, str) or not event_id or event_id != source_id:
         return None
     bound = json.loads(binding) if binding is not None else None
-    stamp = measurement_time_evidence(event, bound, session)
-    assessed = assess_ble_quality(event, bound, session, zero_rules=zero_rules)
+    stamp = measurement_time_evidence(event, bound, session, verified_at=verified_at)
+    assessed = assess_ble_quality(event, bound, session, verified_at=verified_at, zero_rules=zero_rules)
     return (session, event_id, sensor, _stamp(observed),
             _json(asdict(stamp)) if stamp else None,
             _json(asdict(assessed)) if assessed else None)

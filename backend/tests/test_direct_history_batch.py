@@ -80,17 +80,18 @@ class DirectHistoryBatchTest(unittest.TestCase):
     @patch("history_client.sleep")
     @patch("history_client.urlopen")
     def test_retry_after_defers_other_sensors_and_survives_new_client(self, open_url, _):
-        for code in (429, 503):
-            with self.subTest(status=code):
-                database = f"history-{code}.sqlite3"
+        for code, hint, wait in ((429, "30", 3600), (503, None, 3600), (503, "7200", 7200)):
+            with self.subTest(status=code, retry_after=hint):
+                database = f"history-{code}-{hint}.sqlite3"
                 headers = Message()
-                headers["Retry-After"] = "30"
+                if hint is not None:
+                    headers["Retry-After"] = hint
                 error = HTTPError("https://research.example", code, "retry later", headers, None)
                 open_url.reset_mock()
                 open_url.side_effect = [page(), page("resume"), error]
 
                 limited = self.collect(database=database)
-                deadline = NOW + timedelta(seconds=30)
+                deadline = NOW + timedelta(seconds=wait)
                 self.assertFalse(limited.complete)
                 self.assertEqual(f"HTTP {code}", limited.results[-1].error)
                 self.assertEqual(("sensor 03",), limited.deferred_sensors)

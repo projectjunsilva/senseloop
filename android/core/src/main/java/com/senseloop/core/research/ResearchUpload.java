@@ -80,8 +80,12 @@ public final class ResearchUpload {
 
     /** 상태를 바꾼 새 객체. statusRevision을 1 올린다. */
     ResearchUpload withState(State newState, int attempts, Long atEpochMs, String newRecordId, String detail) {
+        Long reportTime = atEpochMs;
+        if (statusAtEpochMs != null && (reportTime == null || reportTime < statusAtEpochMs)) {
+            reportTime = statusAtEpochMs;
+        }
         return new ResearchUpload(clientUploadId, measurementId, seq, sessionId, sensor, mac, temp, co2, timeUnix, rssi,
-                measuredAtEpochMs, newState, attempts, statusRevision + 1, atEpochMs, newRecordId, detail);
+                measuredAtEpochMs, newState, attempts, statusRevision + 1, reportTime, newRecordId, detail);
     }
 
     /** 같은 요청 값을 가졌는가(재광고 판정). 다르면 같은 측정 ID에 값이 다른 충돌이다. */

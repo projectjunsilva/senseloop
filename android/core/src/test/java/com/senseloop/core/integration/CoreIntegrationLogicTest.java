@@ -120,7 +120,10 @@ public class CoreIntegrationLogicTest {
         receiving.processingPhase = "RECEIVING";
         receiving.receivedAt = "2026-11-22T06:10:00Z";
         assertEquals(Stage.RECEIVING, SessionStageMapper.stageOf(receiving));
-        assertEquals(Storage.UNKNOWN, SessionStageMapper.storageOf(receiving, false));
+        assertEquals(Storage.RECEIVED_PENDING, SessionStageMapper.storageOf(receiving, false));
+        assertEquals(Storage.UNKNOWN, SessionStageMapper.storageOf(receiving, true));
+        receiving.storedAt = "2026-11-22T06:10:01Z";
+        assertEquals(Storage.CONFIRMED_STORED, SessionStageMapper.storageOf(receiving, false));
 
         SessionViewDto reconcile = view("COMPLETION_PENDING");
         reconcile.reasonCode = "OBSERVATION_RECONCILIATION_PENDING";

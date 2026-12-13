@@ -18,7 +18,7 @@ BLE_INPUT_RULE_VERSION = "field-ble-input-2026-11-24"
 KNOWN_ZERO_BLE = {"opensrc3": "sensor 31", "opensrc4": "sensor 32"}
 
 
-def assess_ble_quality(event, binding, session_id, *, zero_rules=None):
+def assess_ble_quality(event, binding, session_id, *, verified_at=None, zero_rules=None):
     """Decode fields from original bytes, not untrusted extra numeric claims.
 
     Unparsed/malformed packets retain advertising evidence elsewhere, but do
@@ -58,12 +58,11 @@ def assess_ble_quality(event, binding, session_id, *, zero_rules=None):
         kind = "ECO2"
     else:
         return None
-    # Match the already-approved stricter BLE timestamp gate (no future time).
-    time_proof = measurement_time_evidence(event, binding, session_id)
+    time_proof = measurement_time_evidence(event, binding, session_id, verified_at=verified_at)
     measured = time_proof.measured_at if time_proof is not None else None
     claimed = aware_timestamp(event.get("measuredAt"))
     errors = () if measured is not None else ("INVALID_TIMESTAMP",)
-    if claimed is not None and claimed > observed:
+    if measured is None and claimed is not None and claimed > observed:
         errors = ("FUTURE_TIMESTAMP",)
     temperature = check_value(Decimal(temp) / 100, "°C", -40, 85, -50)
     if temperature.value == 0 and known_zero:

@@ -71,7 +71,12 @@ public final class CoreDatabase extends SQLiteOpenHelper {
     public void onUpgrade(SQLiteDatabase db, int oldVersion, int newVersion) {
         // 기존 테이블의 행은 그대로 두고, 없는 테이블만 만든다.
         if (oldVersion < 2) createResearch(db);
-        if (oldVersion < 3) addResearchReporting(db);
+        if (oldVersion < 3) {
+            addResearchReporting(db);
+            // Existing revisions could already have been included with completed missions.
+            // Only report new transitions after upgrading.
+            db.execSQL("UPDATE " + RESEARCH + " SET report_finished_revision = status_revision");
+        }
     }
 
     private static void addResearchReporting(SQLiteDatabase db) {

@@ -6,13 +6,14 @@ import math
 import secrets
 import os
 import sqlite3
-from contextlib import closing, contextmanager
+from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Condition
 from typing import Literal
 from uuid import UUID, uuid4
 
+import anyio
 from fastapi import Depends, FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -42,7 +43,27 @@ from sensor_analysis.ble_quality import assess_ble_quality
 from sensor_analysis.history import SENSORS, canonical_sensor
 from sensor_read_model import ANALYSIS_RULE_VERSION
 
-app = FastAPI(title="SenseLoop Day 1")
+async def watch_attempt_deadlines():
+    # Keep the sweep in the API process so it sees in-flight GPS and completion receipts.
+    while True:
+        try:
+            await anyio.to_thread.run_sync(advance_due_attempts)
+        except sqlite3.Error:
+            logger.exception("Session deadline check failed")
+        await anyio.sleep(2)
+
+
+@asynccontextmanager
+async def lifespan(app):
+    async with anyio.create_task_group() as tasks:
+        tasks.start_soon(watch_attempt_deadlines)
+        try:
+            yield
+        finally:
+            tasks.cancel_scope.cancel()
+
+
+app = FastAPI(title="SenseLoop Day 1", lifespan=lifespan)
 bearer = HTTPBearer(auto_error=False)
 View = Literal["recommended", "manual", "all"]
 logger = logging.getLogger(__name__)
@@ -416,8 +437,8 @@ EARTH_RADIUS_M = 6_371_000
 ACTIVE_MS = 300_000
 GRACE_MS = 600_000
 FIX_AGE_MS = 30_000
-# OUT_OF_RANGE only. Phone GPS time led the server-anchored event by 259 ms in field testing.
-EXIT_SAMPLE_MAX_LEAD = timedelta(milliseconds=500)
+# Only the optional handset wall clock can lead by this much, never the monotonic fix.
+GPS_SAMPLE_MAX_LEAD = timedelta(milliseconds=500)
 
 
 COLLECTION_SUCCESS_UNITS = 5_000_000
@@ -529,6 +550,30 @@ def attempt_arrival(arrivals, session_id, credentials, *, protects_deadline=True
         with _attempt_arrivals_changed:
             del arrivals[key]
             _attempt_arrivals_changed.notify_all()
+
+
+def advance_due_attempts():
+    """Avoid creating a DB or taking a writer lock when no session is due."""
+    path = database_path()
+    if not path.is_file():
+        return
+    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=rw", uri=True)) as db, db:
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='attempts'").fetchone():
+            return
+        due = db.execute("""SELECT 1 FROM attempts
+            WHERE status IN ('GPS_PENDING','ACTIVE','SUBMISSION_GRACE','COMPLETION_PENDING','REWARD_PENDING')
+              AND CASE status
+                WHEN 'GPS_PENDING' THEN gps_deadline
+                WHEN 'ACTIVE' THEN active_deadline
+                WHEN 'SUBMISSION_GRACE' THEN
+                    CASE WHEN json_extract(snapshot, '$.completionReceipt.receivedAt') IS NULL
+                         THEN submission_deadline END
+                WHEN 'COMPLETION_PENDING' THEN json_extract(snapshot, '$.completion.reconciliationDeadlineAt')
+              END < ? LIMIT 1""", (now(),)).fetchone()
+        if due:
+            db.row_factory = sqlite3.Row
+            prepare_attempts(db)
+            advance_attempts(db, now())
 
 
 def advance_attempts(db, stamp):
@@ -978,7 +1023,6 @@ def qualify_observation(event, row, snapshot, received):
     if (
         abs(elapsed_ms - event.offsetMs) > 1
         or event.observedAt > min(received, datetime.fromisoformat(deadline))
-        or (event.measuredAt is not None and event.measuredAt > event.observedAt)
         or received - event.observedAt > timedelta(days=7)
     ):
         return None, "OBSERVATION_TIME_INVALID"
@@ -994,8 +1038,9 @@ def qualify_observation(event, row, snapshot, received):
     fix_age = fix.fixAgeMs + event.offsetMs - fix.sampledOffsetMs
     valid = (
         fix.sampledOffsetMs <= event.offsetMs
-        and (fix.sampledAt is None or fix.sampledAt <= event.observedAt)
         and event.fixAgeMs == fix_age <= settings["maxFixAgeMs"]
+        and (fix.sampledAt is None or
+             fix.sampledAt - event.observedAt + timedelta(milliseconds=fix_age) <= GPS_SAMPLE_MAX_LEAD)
         and event.distanceMeters == fix.distanceMeters <= settings["startRadiusMeters"]
         and event.accuracyMeters == fix.accuracyMeters <= settings["startAccuracyMeters"]
         and device.offsetMs == event.offsetMs
@@ -1301,7 +1346,8 @@ def completion_measurements(db, row, body, snapshot):
     included_ids = set(body.observedEventIds)
     zero_rules = read_registered_zero_rules(db, "ble")
     observations = db.execute(
-        """SELECT event_id, payload FROM observations
+        """SELECT event_id, payload, verified_at FROM observations
+           LEFT JOIN observation_audit USING(session_id, event_id)
            WHERE session_id=? AND qualification='ACTIVE_QUALIFIED' AND reason IS NULL""",
         (row["session_id"],),
     )
@@ -1312,7 +1358,7 @@ def completion_measurements(db, row, body, snapshot):
         if event["offsetMs"] > body.conditionMetOffsetMs:
             continue
         assessed = assess_ble_quality(event, snapshot["sensorBinding"], row["session_id"],
-                                      zero_rules=zero_rules)
+                                      verified_at=observation["verified_at"], zero_rules=zero_rules)
         if assessed is not None:
             yield event["offsetMs"], event["eventId"], assessed
 
@@ -1774,7 +1820,7 @@ def valid_termination(row, body, snapshot, received):
         fix.sampledOffsetMs <= body.offsetMs
         # The monotonic offset and age determine ordering and freshness. Only the
         # optional phone wall clock may lead; the event itself must still be on time.
-        and (fix.sampledAt is None or fix.sampledAt - body.occurredAt <= EXIT_SAMPLE_MAX_LEAD)
+        and (fix.sampledAt is None or fix.sampledAt - body.occurredAt <= GPS_SAMPLE_MAX_LEAD)
         and fix.fixAgeMs + body.offsetMs - fix.sampledOffsetMs <= settings["maxFixAgeMs"]
         and fix.accuracyMeters <= settings["startAccuracyMeters"]
         and fix.distanceMeters > settings["startRadiusMeters"]

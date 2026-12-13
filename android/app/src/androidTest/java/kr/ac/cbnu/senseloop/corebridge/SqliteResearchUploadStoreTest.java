@@ -1,6 +1,7 @@
 package kr.ac.cbnu.senseloop.corebridge;
 
 import android.content.Context;
+import android.database.sqlite.SQLiteDatabase;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -9,6 +10,9 @@ import com.senseloop.core.research.ResearchUploadStore;
 import com.senseloop.core.research.ResearchUploadStoreContract;
 
 import org.junit.After;
+import org.junit.Test;
+
+import static org.junit.Assert.assertEquals;
 import org.junit.runner.RunWith;
 
 /**
@@ -37,6 +41,24 @@ public class SqliteResearchUploadStoreTest extends ResearchUploadStoreContract {
         database.close();
         database = new CoreDatabase(context, DB_NAME);
         return new SqliteResearchUploadStore(database);
+    }
+
+    @Test
+    public void upgradeSkipsPreviouslyRecordedRevisions() {
+        context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        context.deleteDatabase(DB_NAME);
+        try (SQLiteDatabase old = context.openOrCreateDatabase(DB_NAME, Context.MODE_PRIVATE, null)) {
+            old.execSQL("CREATE TABLE " + CoreDatabase.RESEARCH
+                    + " (seq INTEGER, session_id TEXT, status_revision INTEGER)");
+            old.execSQL("INSERT INTO " + CoreDatabase.RESEARCH + " VALUES (1, 'completed', 7)");
+            old.setVersion(2);
+        }
+        database = new CoreDatabase(context, DB_NAME);
+        try (var row = database.getReadableDatabase().rawQuery(
+                "SELECT report_finished_revision FROM " + CoreDatabase.RESEARCH, null)) {
+            row.moveToFirst();
+            assertEquals(7, row.getInt(0));
+        }
     }
 
     @After

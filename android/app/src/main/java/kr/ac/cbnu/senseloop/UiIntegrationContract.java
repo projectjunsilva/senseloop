@@ -72,7 +72,7 @@ public interface UiIntegrationContract {
     }
 
     /** Storage boundary is three-way. UNKNOWN must never enable cancel. */
-    enum StorageBoundary { UNKNOWN, CONFIRMED_NOT_STORED, CONFIRMED_STORED }
+    enum StorageBoundary { UNKNOWN, RECEIVED_PENDING, CONFIRMED_NOT_STORED, CONFIRMED_STORED }
 
     /** Validated Core/Backend session response, never a user-entered choice. */
     final class SessionPresentation {

@@ -89,8 +89,8 @@ def closed_at(status, reason, snapshot, gps_deadline, submission_deadline):
     return None
 
 
-def compacted_ble_assessment(payload, event, binding, session, zero_rules):
-    original = assess_ble_quality(event, binding, session, zero_rules=zero_rules)
+def compacted_ble_assessment(payload, event, binding, session, zero_rules, verified_at):
+    original = assess_ble_quality(event, binding, session, zero_rules=zero_rules, verified_at=verified_at)
     stored = decode_field_ble_assessment(payload)
     if stored != original:
         raise ValueError("Field BLE analysis input differs from the raw observation.")
@@ -154,9 +154,11 @@ def observation_updates(db, *, as_of, cutoff, limit):
                         or checkpoint.refreshed_at < observed):
                     continue
                 binding = snapshot.get("sensorBinding")
-                if decode_field_ble_measurement(measure) != measurement_time_evidence(event, binding, session):
+                proof = measurement_time_evidence(event, binding, session, verified_at=verified.isoformat())
+                if decode_field_ble_measurement(measure) != proof:
                     continue
-                compacted_assessment = compacted_ble_assessment(assessment, event, binding, session, zero_rules)
+                compacted_assessment = compacted_ble_assessment(
+                    assessment, event, binding, session, zero_rules, verified.isoformat())
             if assessment is not None and compacted_assessment is None:
                 continue
             summary = {field: event[field] for field in OBSERVATION_FIELDS if field in event}

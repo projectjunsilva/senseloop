@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
+from time import monotonic, sleep
 from unittest import TestCase
 from unittest.mock import Mock, patch
 from uuid import uuid4
@@ -277,6 +278,24 @@ class SessionAndAdminApiTest(TestCase):
         with closing(open_database()) as db:
             self.assertEqual(1, db.execute("SELECT COUNT(*) FROM analysis_recheck_requests").fetchone()[0])
 
+    def test_observation_tolerates_only_bounded_gps_wall_clock_lead(self):
+        uri, anchor = self.activate_general_sensor()
+        self.clock += timedelta(seconds=2)
+        events = []
+        for lead in (259, 500, 501):
+            event = self.target(anchor, 2000, str(lead))
+            event["fixAgeMs"] = 5
+            event["gpsFix"].update(fixAgeMs=5, sampledAt=(
+                self.clock + timedelta(milliseconds=lead - 5)).isoformat())
+            events.append(event)
+        future_fix = self.target(anchor, 2000, "future-offset")
+        future_fix["gpsFix"]["sampledOffsetMs"] += 1
+        future_ad = self.target(anchor, 2001, "future-ad")
+        rows = self.post_events(uri, *events, future_fix, future_ad)
+        self.assertEqual(["ACTIVE_QUALIFIED", "ACTIVE_QUALIFIED", "SESSION_ONLY", "SESSION_ONLY", None],
+                         [r["qualification"] for r in rows])
+        self.assertEqual("OBSERVATION_TIME_INVALID", rows[-1]["reasonCode"])
+
     def test_qualified_observation_only_queues_once_and_rolls_back_with_storage(self):
         uri, anchor = self.activate_general_sensor()
         self.clock += timedelta(seconds=2)
@@ -531,7 +550,7 @@ class SessionAndAdminApiTest(TestCase):
         page = self.client.get(path, headers={"Accept": "text/html"}).text
         self.assertIn("이미 지급한 보상은 유지됩니다", page)
         self.assertNotIn("<late>", page)
-        sensor = self.client.get("/admin/", params={"sensor": "sensor 02"}).text
+        sensor = self.client.get("/admin/", params={"sensor": "sensor 02", "panel": "field"}).text
         self.assertIn("GHOST 판정과 상충하는 관측 1건 · 기존 보상 유지", sensor)
         self.assertIn("서버 수신(KST)", sensor)
         self.assertIn("&lt;late&gt;", sensor)
@@ -554,6 +573,50 @@ class SessionAndAdminApiTest(TestCase):
         self.assertEqual("COMPLETED", paid["status"])
         self.assertNotEqual("GHOST", paid["reward"]["monster"]["element"])
         self.assertNotIn("COLLECTION_SUCCESS", [g["type"] for g in paid["reward"]["grants"]])
+
+    def _complete_with_sensor_lead(self, lead_ms, expected_valid):
+        uri, anchor = self.activate_general_sensor()
+        measured = self.clock + timedelta(seconds=33)
+        self.clock = measured - timedelta(milliseconds=lead_ms)
+        event = self.target(anchor, 2000)
+        packet = bytes.fromhex("0b161a18 1c02 3408") + int(measured.timestamp()).to_bytes(4, "little")
+        event.update(packetParsed=True, measuredAt=measured.isoformat(), verifiedAt=measured.isoformat(),
+                     advertisement={"bleName": "sensor 02", "rawEncoding": "BASE64",
+                                    "rawData": b64encode(packet).decode()})
+        result, = self.post_events(uri, event)
+        self.assertEqual(("STORED", "ACTIVE_QUALIFIED"), (result["status"], result["qualification"]))
+
+        # The original audit must win over the client field, replay time and later evaluation.
+        self.clock += timedelta(seconds=75)
+        self.assertEqual("REPLAYED", self.post_events(uri, event)[0]["status"])
+        payload = self.ghost_payload(anchor)
+        payload.update(outcomeClaim="OBSERVED_COMPLETE", activeQualifiedTargetObserved=True,
+                       targetObserved=True, observedEventIds=["late"], qualifiedNegativeScanMs=2000)
+        payload["observationManifest"].update(targetEventCount=1, eventIds=["late"])
+        paid = self.client.post(uri + "/submissions", headers=self.player, json=payload).json()
+        self.assertEqual("COMPLETED", paid["status"], paid)
+        self.assertNotEqual("GHOST", paid["reward"]["monster"]["element"])
+        grants = [g["type"] for g in paid["reward"]["grants"]]
+        self.assertEqual(int(expected_valid), grants.count("COLLECTION_SUCCESS"))
+        refresh_field_ble_checkpoints(database_path(), as_of=self.clock)
+        with closing(open_database()) as db:
+            row = db.execute("SELECT * FROM attempts WHERE session_id=?", (uri.rsplit("/", 1)[1],)).fetchone()
+            event_ref, = verification_detail(db, row, "fixture-key", True)["observedEventRefs"]
+            self.assertEqual(expected_valid, event_ref["measurementValidity"]["measuredAt"])
+            encoded, stamp = db.execute("SELECT assessment_json,measurement_json FROM field_ble_inputs").fetchone()
+            item = decode_field_ble_assessment(encoded)
+            self.assertEqual(expected_valid, stamp is not None)
+            self.assertEqual(measured if expected_valid else None, item.measured_at)
+            self.assertEqual(() if expected_valid else ("FUTURE_TIMESTAMP",), item.input_errors)
+
+    def test_sensor_just_below_verification_limit(self):
+        self._complete_with_sensor_lead(29999, True)
+
+    def test_sensor_at_verification_limit(self):
+        self._complete_with_sensor_lead(30000, True)
+
+    def test_sensor_beyond_verification_limit_preserves_ad_without_bonus(self):
+        self._complete_with_sensor_lead(30001, False)
 
     def test_raw_retention_keeps_reward_audit_and_observation_replay(self):
         uri, anchor = self.activate_general_sensor()
@@ -704,6 +767,45 @@ class SessionAndAdminApiTest(TestCase):
         changed = self.client.post(new_uri, headers=self.player, json=gps)
         self.assertEqual((409, "IDEMPOTENCY_CONFLICT"), (changed.status_code, changed.json()["error"]["code"]))
 
+    def test_lifespan_advances_gps_deadline_with_only_admin_reads(self):
+        self.login()
+        pending = self.start()
+        path = "/admin/attempts/" + pending["sessionId"]
+        self.clock = datetime.fromisoformat(pending["gpsDeadlineAt"]) + timedelta(milliseconds=1)
+        wait_until = monotonic() + 4.0
+        while True:
+            detail = self.client.get(path).json()
+            if detail["status"] == "FAILED" or monotonic() >= wait_until:
+                break
+            sleep(0.025)
+        self.assertEqual(("FAILED", "GPS_EXPIRED"), (detail["status"], detail["reasonCode"]))
+
+    def test_idle_deadlines_visible_to_admin_without_player_refresh(self):
+        self.login()
+        pending = self.start()
+        path = "/admin/attempts/" + pending["sessionId"]
+        self.clock = datetime.fromisoformat(pending["gpsDeadlineAt"])
+        main.advance_due_attempts()
+        self.assertEqual("GPS_PENDING", self.client.get(path).json()["status"])
+        self.clock += timedelta(milliseconds=1)
+        main.advance_due_attempts()
+        detail = self.client.get(path).json()
+        self.assertEqual(("FAILED", "GPS_EXPIRED"), (detail["status"], detail["reasonCode"]))
+        self.assertEqual("FAILED", self.client.get(SENSOR_URL + "/verifications").json()["items"][0]["status"])
+
+        uri, _ = self.activate_general_sensor()
+        active = self.client.get(uri, headers=self.player).json()
+        path = "/admin/attempts/" + active["sessionId"]
+        self.clock = datetime.fromisoformat(active["activeDeadlineAt"]) + timedelta(milliseconds=1)
+        main.advance_due_attempts()
+        self.assertEqual("SUBMISSION_GRACE", self.client.get(path).json()["status"])
+        self.clock = datetime.fromisoformat(active["submissionDeadlineAt"]) + timedelta(milliseconds=1)
+        main.advance_due_attempts()
+        self.assertEqual("EXPIRED", self.client.get(path).json()["status"])
+        with closing(open_database()) as db:
+            self.assertIsNone(db.execute("SELECT 1 FROM mission_monsters").fetchone())
+            self.assertIsNone(db.execute("SELECT 1 FROM attempts WHERE status='SUBMISSION_GRACE'").fetchone())
+
     def test_gps_received_before_deadline_survives_expiry_and_new_start(self):
         self.check_gps_expiry_race(offset_ms=-1)
 
@@ -716,6 +818,7 @@ class SessionAndAdminApiTest(TestCase):
 
         def check_reserved():
             self.clock = deadline + timedelta(milliseconds=processing_delay_ms)
+            main.advance_due_attempts()
             view = self.client.get(uri, headers=self.player).json()
             self.assertEqual("GPS_PENDING", view["status"])
             start = self.client.post("/api/v1/attempts", headers=self.player, json={
@@ -895,6 +998,7 @@ class SessionAndAdminApiTest(TestCase):
 
         def check_reserved():
             self.clock = datetime.fromisoformat(deadline) + timedelta(milliseconds=1)
+            main.advance_due_attempts()
             response = self.client.get(uri, headers=self.player).json()
             self.assertEqual("SUBMISSION_GRACE", response["status"])
             self.assertEqual("RECEIVING" if durable else None, response["processingPhase"])

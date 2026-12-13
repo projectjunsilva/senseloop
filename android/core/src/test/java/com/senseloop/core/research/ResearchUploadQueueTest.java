@@ -346,7 +346,11 @@ public class ResearchUploadQueueTest {
                 p.withState(ResearchUpload.State.UNKNOWN, 0, null, null, "x")).getStatus());
         ResearchUploadState noTime = ResearchUploadQueue.toState(
                 p.withState(ResearchUpload.State.FAILED, 0, null, null, "x"));
-        assertEquals("상태 시각이 없으면 원측정 시각", p.getMeasuredAtEpochMs(), noTime.getReportedAtEpochMs());
+        assertEquals("새 상태 시각을 모를 때 마지막으로 확인한 시각을 유지한다",
+                p.getStatusAtEpochMs().longValue(), noTime.getReportedAtEpochMs());
+        ResearchUploadState earlier = ResearchUploadQueue.toState(
+                p.withState(ResearchUpload.State.UNKNOWN, 0, p.getMeasuredAtEpochMs(), null, "restart"));
+        assertEquals(noTime.getReportedAtEpochMs(), earlier.getReportedAtEpochMs());
         try {
             p.withState(ResearchUpload.State.SUCCEEDED, 0, null, null, null);
             fail("SUCCEEDED에는 recordId가 필요하다");

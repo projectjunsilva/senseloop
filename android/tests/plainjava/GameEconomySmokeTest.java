@@ -11,6 +11,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicReference;
 
 import kr.ac.cbnu.senseloop.UiIntegrationContract.ActionRequest;
 import kr.ac.cbnu.senseloop.UiIntegrationContract.ArtworkKey;
@@ -37,7 +38,8 @@ public final class GameEconomySmokeTest {
     private void verify(String url) {
         HttpCoreServerApi api = new HttpCoreServerApi(url, () -> "fixture");
         InMemoryKeyValueStore storage = new InMemoryKeyValueStore();
-        GameEconomyActions actions = new GameEconomyActions(api, storage, url);
+        AtomicReference<String> account = new AtomicReference<>("first-user");
+        GameEconomyActions actions = new GameEconomyActions(api, storage, url, account::get);
 
         reply(200, """
                 {"slots":[{"slotId":"slot-10","visibility":"HIDDEN","discovered":false,
@@ -98,13 +100,14 @@ public final class GameEconomySmokeTest {
                 "temporary failure preserves upgrade");
         expect("POST", "/pickaxe/upgrades", "{\"requestId\":\"upgrade-id\",\"expectedLevel\":2}");
 
-        GameEconomyActions reopened = new GameEconomyActions(api, storage, url + "/");
+        GameEconomyActions reopened = new GameEconomyActions(api, storage, url + "/", account::get);
         reply(200, """
                 {"level":2,"miningDamageUnitsPerMs":12,"chargedUnits":300000000,
                 "balanceUnits":900003000,"lastSettledAt":"stamp"}
                 """);
-        check(reopened.submit(new ActionRequest(Event.UPGRADE_PICKAXE, "3", "changed-id")).isSuccess(),
-                "reopen replays the previous request and level");
+        var earlier = reopened.submit(new ActionRequest(Event.UPGRADE_PICKAXE, "3", "changed-id"));
+        check(!earlier.isSuccess() && "PREVIOUS_UPGRADE_CHECKED".equals(earlier.getErrorCode()),
+                "a confirmed level 2 replay is distinguished from the requested level 3 upgrade");
         expect("POST", "/pickaxe/upgrades", "{\"requestId\":\"upgrade-id\",\"expectedLevel\":2}");
 
         reply(409, "{\"error\":{\"code\":\"INSUFFICIENT_BALANCE\"}}");
@@ -116,6 +119,13 @@ public final class GameEconomySmokeTest {
         reply(409, "{\"error\":{\"code\":\"INSUFFICIENT_BALANCE\"}}");
         reopened.submit(new ActionRequest(Event.UPGRADE_PICKAXE, "3", "next-id"));
         expect("POST", "/pickaxe/upgrades", "{\"requestId\":\"next-id\",\"expectedLevel\":3}");
+        reply(503, "{}");
+        reopened.submit(new ActionRequest(Event.UPGRADE_PICKAXE, "3", "first-user-retry"));
+        expect("POST", "/pickaxe/upgrades", "{\"requestId\":\"first-user-retry\",\"expectedLevel\":3}");
+        account.set("second-user");
+        reply(409, "{\"error\":{\"code\":\"INSUFFICIENT_BALANCE\"}}");
+        reopened.submit(new ActionRequest(Event.UPGRADE_PICKAXE, "2", "second-user-attempt"));
+        expect("POST", "/pickaxe/upgrades", "{\"requestId\":\"second-user-attempt\",\"expectedLevel\":2}");
         check(requests.isEmpty() && replies.isEmpty(), "requests and fixtures consumed");
     }
 

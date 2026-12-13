@@ -2,6 +2,7 @@
 import argparse
 import json
 import sqlite3
+from datetime import datetime
 from pathlib import Path
 from time import sleep
 
@@ -11,7 +12,8 @@ from analysis_reevaluation import (
     AnalysisOwnerUnavailable, DEFAULT_INTERVAL_SECONDS, DEFAULT_RETRY_SECONDS,
     lock_busy, run_analysis_cycle,
 )
-from history_database import HistoryDatabaseUnavailable
+from game_temperature import publish_temperature_basis
+from history_database import ExistingHistoryDatabase, HistoryDatabaseUnavailable
 
 
 def _publish_states(db, stamp, direct, fields, quality):
@@ -58,10 +60,21 @@ def main():
             parser.exit(2,"Analysis database failure; requests retained.\n")
         except (HistoryDatabaseUnavailable,ValueError):
             parser.exit(2,"Check existing database and analysis configuration.\n")
+        report = result.report()
+        if result.full:
+            # The analysis transaction has committed. Review only the stored KST
+            # windows, once per full evaluation, even when collection is paused.
+            try:
+                publish_temperature_basis(ExistingHistoryDatabase(args.db.resolve()),
+                                          datetime.fromisoformat(result.evaluated_at))
+                report["temperatureReview"] = "CHECKED"
+            except (HistoryDatabaseUnavailable, sqlite3.Error, ValueError, ArithmeticError):
+                # A failed review remains eligible for the next full cycle.
+                report["temperatureReview"] = "DEFERRED"
         if args.once or result.status!="IDLE":
-            print(json.dumps(result.report(),ensure_ascii=False),flush=True)
+            print(json.dumps(report,ensure_ascii=False),flush=True)
         if args.once:
-            return int(result.status=="DEFERRED")
+            return int(result.status == "DEFERRED" or report.get("temperatureReview") == "DEFERRED")
         sleep(args.poll_seconds)
 
 

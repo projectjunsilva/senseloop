@@ -5,6 +5,7 @@ import com.senseloop.core.integration.api.ApiResult;
 import com.senseloop.core.integration.http.HttpCoreServerApi;
 
 import java.util.UUID;
+import java.util.function.Supplier;
 
 import kr.ac.cbnu.senseloop.UiIntegrationContract.ActionRequest;
 import kr.ac.cbnu.senseloop.UiIntegrationContract.Event;
@@ -14,8 +15,10 @@ final class GameEconomyActions {
     private final HttpCoreServerApi api;
     private final KeyValueStore store;
     private final String scope;
+    private final Supplier<String> accountId;
 
-    GameEconomyActions(HttpCoreServerApi api, KeyValueStore store, String serverUrl) {
+    GameEconomyActions(HttpCoreServerApi api, KeyValueStore store, String serverUrl, Supplier<String> accountId) {
+        this.accountId = accountId;
         this.api = api;
         this.store = store;
         this.scope = serverUrl.trim().replaceAll("/+$", "");
@@ -38,7 +41,9 @@ final class GameEconomyActions {
         if (release && request.identifier.isEmpty()) {
             return ApiResult.httpError(400, "MONSTER_NOT_FOUND", null);
         }
-        String key = scope + "|" + event.name() + (release ? "|" + request.identifier : "");
+        String user = accountId.get();
+        if (user == null || user.isEmpty()) return ApiResult.transportFailure();
+        String key = scope + "|user:" + user + "|" + event.name() + (release ? "|" + request.identifier : "");
         String saved = store.get(key);
         String requestId = saved == null ? request.requestId : saved.substring(0, saved.indexOf('|'));
         String level = saved == null ? request.identifier : saved.substring(saved.indexOf('|') + 1);
@@ -56,7 +61,12 @@ final class GameEconomyActions {
             case UPGRADE_PICKAXE: result = api.upgradePickaxe(requestId, Integer.parseInt(level)); break;
             default: throw new IllegalArgumentException(event.name());
         }
-        if (!result.isOutcomeUnknown()) store.remove(key);
+        if (result.isOutcomeUnknown()) return result;
+        store.remove(key);
+        if (event == Event.UPGRADE_PICKAXE && !level.equals(request.identifier)) {
+            // The server finished the saved request for a different level.
+            return ApiResult.httpError(409, "PREVIOUS_UPGRADE_CHECKED", null);
+        }
         return result;
     }
 }

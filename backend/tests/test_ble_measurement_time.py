@@ -179,7 +179,7 @@ class BleMeasurementTimeTest(unittest.TestCase):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = NOW+timedelta(minutes=1)
-            html = endpoint(sensor=SENSOR, need="MEDIUM", _=None).body.decode()
+            html = endpoint(sensor=SENSOR, panel="field", need="MEDIUM", _=None).body.decode()
         self.assertIn("BLE 측정 노후 · 관측 당시 1시간 이상", html)
         self.assertIn("최근 적격 BLE 관측 (사건 A)", html)
         self.assertIn("최근 BLE 측정 시각(시각 검증) (KST)", html)
@@ -195,10 +195,10 @@ class BleMeasurementTimeTest(unittest.TestCase):
         endpoint = create_admin_router(lambda: self.path).routes[0].endpoint
         with patch("admin_sensor_view.datetime", wraps=datetime) as clock:
             clock.now.return_value = observed+timedelta(seconds=1)
-            html = endpoint(sensor=SENSOR, need="ALL", _=None).body.decode()
+            html = endpoint(sensor=SENSOR, panel="field", need="ALL", _=None).body.decode()
         self.assertIn("3599.999초 · 노후 기준 미충족", html)
         # Filter choices are not active sensor findings.
-        self.assertNotIn("BLE 측정 노후 · 관측 당시 1시간 이상", html.split("</form>", 1)[1])
+        self.assertNotIn("BLE 측정 노후 · 관측 당시 1시간 이상", html.split('aria-label="센서 상태 목록"', 1)[1])
 
     def test_new_observation_of_old_packet_can_activate_staleness_again(self):
         self.store(event("fresh", NOW, NOW-timedelta(seconds=1)))

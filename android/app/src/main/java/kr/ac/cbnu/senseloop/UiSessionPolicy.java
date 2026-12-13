@@ -15,9 +15,9 @@ public final class UiSessionPolicy {
         COMPLETED, FAILED, CANCELLED, EXPIRED
     }
 
-    /** An unknown store/receipt boundary must NEVER be treated as cancellable. */
-    public static boolean canRequestCancel(Stage s, boolean provenNotStored) {
-        if (!provenNotStored) return false;
+    /** A known receipt may race with storage; the server resolves the cancellation request. */
+    public static boolean canRequestCancel(Stage s, boolean mayRequest) {
+        if (!mayRequest) return false;
         switch (s) {
             case GPS_PENDING:
             case ACTIVE:

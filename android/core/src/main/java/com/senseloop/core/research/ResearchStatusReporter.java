@@ -72,16 +72,16 @@ public final class ResearchStatusReporter {
         ResearchUploadDto current = result.getBody();
         if (result.isSuccess() && current != null && upload.clientUploadId.equals(current.clientUploadId)
                 && upload.measurementId.equals(current.measurementId)
-                && (current.statusRevision > upload.statusRevision
-                || (current.statusRevision == upload.statusRevision && upload.status.equals(current.status)
-                && Objects.equals(upload.recordId, current.recordId)))) {
-            store.finishReport(entry, null);
+                && current.statusRevision >= upload.statusRevision) {
+            boolean matches = current.statusRevision > upload.statusRevision
+                    || (upload.status.equals(current.status) && Objects.equals(upload.recordId, current.recordId));
+            store.finishReport(entry, matches ? null : "REPORT_STATE_MISMATCH");
             return true;
         }
         int status = result.getHttpStatus();
         String code = result.getErrorCode();
-        if (status == 400 || status == 409 || status == 422
-                || (status == 404 && "SESSION_NOT_FOUND".equals(code))) {
+        // A definitive rejection must release the queue; retry request timeouts and rate limits.
+        if (status >= 400 && status < 500 && status != 408 && status != 425 && status != 429) {
             store.finishReport(entry, code == null ? "HTTP_" + status : code);
             return true;
         }

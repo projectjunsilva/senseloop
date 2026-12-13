@@ -7,6 +7,7 @@ import com.senseloop.core.integration.KeyValueStore;
 import com.senseloop.core.integration.ServerTimeTracker;
 import com.senseloop.core.integration.api.CoreServerApi;
 import com.senseloop.core.integration.http.HttpCoreServerApi;
+import com.senseloop.core.integration.http.AccountTokenProvider;
 import com.senseloop.core.research.HttpResearchApi;
 import com.senseloop.core.research.ResearchSenderId;
 import com.senseloop.core.research.ResearchStatusReporter;
@@ -46,9 +47,11 @@ public final class CoreIntegration {
     private CoreIntegration() {}
 
     public static synchronized CoreUiAdapter install(MainActivity activity) {
-        HttpCoreServerApi api = CoreServerFactory.createHttp(activity, BuildConfig.SENSELOOP_SERVER_URL);
+        String server = BuildConfig.SENSELOOP_SERVER_URL;
+        AccountTokenProvider account = CoreServerFactory.createAccount(activity, server);
+        HttpCoreServerApi api = new HttpCoreServerApi(server, account);
         GameEconomyActions actions = new GameEconomyActions(api,
-                new PrefsKeyValueStore(activity, "senseloop_economy"), BuildConfig.SENSELOOP_SERVER_URL);
+                new PrefsKeyValueStore(activity, "senseloop_economy"), server, account::accountId);
         BackendUiAdapter backend = new BackendUiAdapter(activity, api, actions);
         CoreUiAdapter adapter = install(activity, api, backend);
         currentBackend = backend;

@@ -111,6 +111,11 @@ public final class AccountTokenProvider implements HttpCoreServerApi.TokenSource
         }
     }
 
+    /** Returns the ID that owns this server's authenticated requests. */
+    public synchronized String accountId() {
+        return accessToken() == null ? null : store.get(key(KEY_USER_ID));
+    }
+
     /** 마지막 등록 시도가 실패한 이유. 성공했거나 아직 시도하지 않았으면 null이다. 진단용이다. */
     public String lastFailure() {
         return lastFailure;
