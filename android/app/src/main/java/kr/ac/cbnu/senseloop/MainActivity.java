@@ -26,6 +26,7 @@ import java.util.Locale;
 import java.util.UUID;
 
 import static kr.ac.cbnu.senseloop.GamePresentation.formatCoins;
+import static kr.ac.cbnu.senseloop.GamePresentation.formatWholeCoinBalance;
 
 import kr.ac.cbnu.senseloop.corebridge.CoreIntegration;
 import kr.ac.cbnu.senseloop.corebridge.CorePermissions;
@@ -589,7 +590,7 @@ public class MainActivity extends Activity {
         TextView coins = findViewById(R.id.txtHudCoins);
         if (coins != null) {
             coins.setText(integrations == null ? "—"
-                    : hudBalanceUnits != null ? formatCoins(hudBalanceUnits)
+                    : hudBalanceUnits != null ? formatWholeCoinBalance(hudBalanceUnits)
                     : screen == Screen.REWARD ? "미확인" : "…");
             coins.setContentDescription(integrations == null ? "미리보기 · 코인 —"
                     : hudBalanceUnits != null ? coins.getText() + " 코인"
@@ -1522,7 +1523,7 @@ public class MainActivity extends Activity {
         ImageView pickaxe = findViewById(R.id.imgShopPickaxe);
         boolean preview = integrations == null;
         setText(R.id.txtShopBalance, preview ? "1,200" : liveWallet == null
-                ? "…" : formatCoins(liveWallet.balanceUnits));
+                ? "…" : formatWholeCoinBalance(liveWallet.balanceUnits));
         setText(R.id.txtShopPending, preview ? "받을 수 있는 코인 약 73개" : liveWallet == null
                 ? "받을 수 있는 코인 확인 중" : "받을 수 있는 코인 약 "
                 + formatCoins(liveWallet.estimatedPendingUnits) + "개");

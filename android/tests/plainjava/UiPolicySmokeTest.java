@@ -12,6 +12,12 @@ public class UiPolicySmokeTest {
     }
 
     public static void main(String[] args) {
+        yes(GamePresentation.formatWholeCoinBalance(273_149_732L).equals("2,731"),
+                "Owned balances hide fractions and retain digit grouping");
+        yes(GamePresentation.formatWholeCoinBalance(CoinFormat.UNITS_PER_COIN - 1).equals("0"),
+                "Owned balance display never rounds up");
+        yes(GamePresentation.formatCoins(40_560L).equals("0.4056"),
+                "Pending coins retain their fractional precision");
         yes(!UiMissionPolicy.canSelect(null), "Loading availability must not enable start");
         yes(!UiMissionPolicy.canSelect(new MissionItem("a", "campus", "manual", null, null, true, 1)),
                 "Positive server cooldown must override stale eligible=true");

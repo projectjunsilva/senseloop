@@ -24,6 +24,10 @@ public final class GamePresentation {
         return format.format(CoinFormat.coinsFromUnits(units));
     }
 
+    public static String formatWholeCoinBalance(long units) {
+        return NumberFormat.getIntegerInstance(Locale.KOREA).format(units / CoinFormat.UNITS_PER_COIN);
+    }
+
     public static String missionLabel(MissionItem item) {
         String sensor = item.sensorId == null ? "" : item.sensorId.replaceFirst("^sensor ", "센서 ");
         return item.recommendationScore == null ? sensor : sensor + " · 추천 " + item.recommendationScore + "점";
