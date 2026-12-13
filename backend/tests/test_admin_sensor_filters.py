@@ -8,12 +8,13 @@ from datetime import datetime, timedelta, timezone
 from html import unescape
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
 from admin_sensor_view import SensorListRow, create_admin_router, sort_rows
 from direct_history_pipeline import collect_direct_window
 from field_ble_quality_store import refresh_field_ble_checkpoints
+from research_map import MapClient, sync_map
 from test_ble_measurement_time import binding, event
 from sensor_read_model import DirectSnapshot
 from test_sensor_read_model import HistorySource
@@ -98,6 +99,34 @@ class AdminSensorFiltersTest(unittest.TestCase):
         page = self.page(state="PENDING", need="HIGH")
         self.assertIn("센서 0대 / 전체 34대", page)
         self.assertIn("조건에 맞는 센서가 없습니다.", page)
+
+    def test_map_snapshot_shows_live_direct_without_overwriting_history(self):
+        def sample(number, mode, temperature, age):
+            return {
+                "sensor": sensor(number), "mode": mode, "temperature": temperature, "co2": 575,
+                "time": (NOW - timedelta(minutes=age)).isoformat(), "fresh": True,
+            }
+
+        client = Mock(spec=MapClient)
+        client.fetch.return_value = [sample(1, "direct", 21, 1), sample(4, "direct", 19, 12)]
+        sync_map(self.path, client, clock=lambda: NOW - timedelta(minutes=2))
+        client.fetch.return_value = [sample(1, "direct", 22, 1), sample(2, "mobile", 99, 1),
+                                     sample(5, "direct", 17, 8)]
+        sync_map(self.path, client, clock=lambda: NOW)
+        self.before = self.path.read_bytes()
+        page = self.page(sensor=sensor(1))
+        rows = self.rows(page)
+        self.assertIn("마지막 조회 성공 2026-12-10 21:00:00 KST", page)
+        self.assertIn("22 °C · 575 ppm", rows[sensor(1)])
+        self.assertIn("Map · 2026-12-10 20:59:00", rows[sensor(1)])
+        self.assertIn("History · 2026-12-10 19:30:00", rows[sensor(1)])
+        self.assertNotIn("99 °C", rows[sensor(2)])
+        self.assertIn("Map 응답에 Direct 측정 없음", rows[sensor(2)])
+        self.assertIn("보존된 값", rows[sensor(4)])
+        self.assertIn("2026-12-10 20:52:00 · 이전 측정", rows[sensor(5)])
+        self.assertIn("<dt>연구실 최신 Direct (Map)</dt><dd>22 °C · 575 ppm</dd>", page)
+        self.assertEqual([sensor(1)], self.ids(reason="DIRECT_STALE", need="HIGH"))
+        self.assertEqual(2, client.fetch.call_count)
 
     def test_state_counts_use_filtered_list_even_with_other_sensor_selected(self):
         cases = (

@@ -22,6 +22,7 @@ from sensor_analysis.history import SENSORS, canonical_sensor, number
 UTC = timezone.utc
 KST = timezone(timedelta(hours=9))
 MIN_INTERVAL_SECONDS = 60
+OUTAGE_WAIT_SECONDS = 3600
 # Conservative crash-recovery reservation. The deployed collector must have
 # exactly one owner across the team; a second process is not an HA worker.
 PENDING_RESERVATION_SECONDS = 120
@@ -281,7 +282,13 @@ def sync_map(db_path: HistoryDatabase, client: MapClient, *, interval_seconds: i
             # An obsolete response cannot overwrite a newer snapshot.
             return MapCycle("SUPERSEDED", datetime.fromisoformat(state[1]) if state else next_at)
         if failure is not None:
-            next_at = max(next_at, retry_until(failure.retry_after, finished))
+            retry_at = retry_until(failure.retry_after, finished)
+            if retry_at == finished and (
+                failure.code in {"MAP_CONNECTION_FAILED", "HTTP_401", "HTTP_403", "HTTP_429"}
+                or failure.code.startswith("HTTP_5")
+            ):
+                retry_at = later(finished, OUTAGE_WAIT_SECONDS)
+            next_at = max(next_at, retry_at)
             db.execute("""UPDATE research_map_state SET status='FAILED',error=?,
                           last_finished_at=?,next_request_at=? WHERE id=1""",
                        (failure.code, stamp(finished), stamp(next_at)))

@@ -171,7 +171,10 @@ class ResearchMapTest(unittest.TestCase):
         self.assertFalse(failed["latest_available"])
         self.assertEqual(success["last_success_at"], failed["last_success_at"])
         self.assertEqual(success["sensors"], failed["sensors"])
-        self.advance(60)
+        self.advance(3599)
+        self.assertEqual("SKIPPED", self.sync().status)
+        self.assertEqual(2, self.client.fetch.call_count)
+        self.advance(1)
         self.client.fetch.side_effect = None
         self.client.fetch.return_value = [row("sensor 01", temperature=22)]
         self.sync()
@@ -335,6 +338,15 @@ class ResearchMapTest(unittest.TestCase):
         result = self.sync()
         self.assertEqual("HTTP_503", result.error)
         self.assertEqual(NOW + timedelta(seconds=90), result.next_request_at)
+
+    def test_rate_limit_without_retry_after_persists_one_hour_cooldown(self):
+        self.client.fetch.side_effect = MapFetchError("HTTP_429")
+        result = self.sync()
+        self.assertEqual(NOW + timedelta(hours=1), result.next_request_at)
+        self.advance(3599)
+        other = Mock(spec=MapClient)
+        self.assertEqual("SKIPPED", sync_map(self.db_path, other, clock=lambda: self.now).status)
+        other.fetch.assert_not_called()
 
 
 if __name__ == "__main__":
