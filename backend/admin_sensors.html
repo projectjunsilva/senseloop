@@ -9,7 +9,7 @@
       font: 15px/1.55 "Pretendard", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", system-ui, sans-serif;
       --ink: #18212d;
       --muted: #687384;
-      --faint: #9aa3b0;
+      --faint: #647083;
       --line: #e3e7ed;
       --soft: #f5f7fa;
       --navy: #1d2b3f;
@@ -108,9 +108,17 @@
       color: var(--ink); font-weight: 700; font-size: 1rem;
     }
     .tile.pending, .tile.normal { background: white; border-color: var(--line); }
-    .tile::before { content: ""; position: absolute; top: 7px; left: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--dot); }
+    .tile.inspection_candidate { --tile-mark: "◆"; }
+    .tile.caution { --tile-mark: "!"; }
+    .tile.pending { --tile-mark: "–"; }
+    .tile.normal { --tile-mark: "✓"; }
+    .tile::before {
+      content: var(--tile-mark); position: absolute; top: 6px; left: 7px;
+      color: var(--deep); font-size: .75rem; line-height: 1;
+    }
     .tile:hover { text-decoration: none; border-color: var(--dot); }
     .tile[aria-current] { background: var(--navy); border-color: var(--navy); color: white; }
+    .tile[aria-current]::before { color: currentColor; }
     .board-legend { margin-top: .8rem; font-size: .84rem; color: var(--muted); }
 
     /* Filters */
@@ -274,7 +282,7 @@
       .counts { margin-left: 0; flex-basis: 100%; }
       .board { grid-template-columns: repeat(auto-fill, minmax(50px, 1fr)); gap: .4rem; }
       .tile { min-height: 44px; font-size: .95rem; }
-      .tile::before { top: 5px; left: 5px; width: 6px; height: 6px; }
+      .tile::before { top: 5px; left: 5px; }
       .overview-grid { grid-template-columns: minmax(0, 1fr); }
       .filter-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
       .filter-field:nth-child(n+3) { grid-column: 1 / -1; }
@@ -325,7 +333,7 @@
       <div class="card">
         <div class="applied">$applied</div>
         $board
-        <p class="board-legend">번호를 누르면 센서 상세를 엽니다. 왼쪽 위 점은 상태 색입니다.</p>
+        <p class="board-legend">번호를 누르면 센서 상세를 엽니다. ◆ 점검 후보 · ! 주의 · – 판정 보류 · ✓ 정상</p>
       </div>
       <details class="filters">
         <summary>
