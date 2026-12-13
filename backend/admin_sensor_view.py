@@ -6,7 +6,7 @@ import sqlite3
 from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from html import escape
 from pathlib import Path
 from string import Template
@@ -25,8 +25,9 @@ from analysis_policy import SETTINGS, AnalysisPolicyMismatch
 from analysis_snapshot import CHECKPOINT_ERRORS, configured_max_sync_lag, evaluate_sensor, read_analysis_inputs
 from measurement_quality_store import read_recent_quality_transitions
 from direct_history_pipeline import KST
+from research_map import read_map_snapshot
 from sensor_measurement_history import read_direct_measurement_history, read_measurement_history
-from sensor_analysis.history import canonical_sensor
+from sensor_analysis.history import canonical_sensor, number
 from sensor_read_model import (
     ANALYSIS_RULE_VERSION, DirectSnapshot, has_table,
 )
@@ -215,11 +216,32 @@ def render_findings(labels, empty_label):
     return '<ul class="findings">' + "".join(f"<li>{label}</li>" for label in labels) + "</ul>"
 
 
-def render_overview(status, direct_sync, ble_observed, last_completed, gap, findings, missing):
+def map_direct_display(snapshot, sensor, now):
+    row = snapshot["sensors"][sensor]["direct"]
+    if row is None:
+        return "측정값 없음", "Map 응답에 Direct 측정 없음" if snapshot["last_success_at"] else "Map 조회 대기"
+
+    raw = row["raw"]
+    temp, gas = number(raw["temperature"]), number(raw["co2"])
+    values = " · ".join(label for label in (
+        f"{temp} °C" if temp is not None else "",
+        f"{gas} ppm" if gas is not None else "",
+    ) if label)
+    measured_at = datetime.fromisoformat(row["measured_at"]) if row["measured_at"] else None
+    labels = [display_time(measured_at, "측정 시각 미확인")]
+    if not row["present_in_latest_success"] or snapshot["status"] == "FAILED":
+        labels.append("보존된 값")
+    if measured_at and (now - measured_at >= timedelta(minutes=5) or row["source_fresh"] is False):
+        labels.append("이전 측정")
+    return values or "측정값 없음", " · ".join(labels)
+
+
+def render_overview(status, direct_sync, ble_observed, last_completed, gap, findings, missing, map_direct):
     sync_note = direct_sync
     if not status.latest_available and status.last_direct_at:
         sync_note = f'<span class="warning">{direct_sync} · 이전 측정값 표시</span>'
     metrics = (
+        ("연구실 최신 Direct (Map)", *map(escape, map_direct)),
         ("마지막 Direct 측정", display_time(status.last_direct_at), sync_note),
         ("최근 적격 BLE 관측 (사건 A)", ble_observed, "현장 관측 시각"),
         ("마지막 미션 최종 완료 (사건 B)", last_completed, gap),
@@ -420,6 +442,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 direct, fields, quality = read_analysis_inputs(db, as_of=now, max_sync_lag=max_sync_lag)
             except AnalysisPolicyMismatch:
                 raise HTTPException(503, "분석 설정 버전과 DB가 일치하지 않습니다. 운영 설정을 확인해 주세요.") from None
+            map_snapshot = read_map_snapshot(db)
             panel_contents = ""
             if selected and active_panel == "quality":
                 field = fields[selected]
@@ -474,6 +497,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
         selected_detail = ""
         for sensor_id, status in direct.items():
             field = fields[sensor_id]
+            map_direct = map_direct_display(map_snapshot, sensor_id, now)
             assessment = evaluate_sensor(sensor_id, status, field, quality)
             quality_reasons = assessment.quality_reasons
             missing = [item.label for item in assessment.missing]
@@ -497,7 +521,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             if selected == sensor_id:
                 if active_panel == "overview":
                     panel_contents = render_overview(
-                        status, direct_sync, ble_observed, last_completed, gap_label, findings, missing,
+                        status, direct_sync, ble_observed, last_completed, gap_label, findings, missing, map_direct,
                     )
                 elif active_panel == "measurements":
                     panel_contents = (
@@ -525,8 +549,9 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 f'<td><span class="state {state.lower()}">{STATE_NAMES[state]}</span></td>'
                 f"<td>{LEVEL_NAMES[level]}</td>"
                 f'<td><span class="compact-label" aria-hidden="true">활성 사유</span>{findings}{ble_note}</td>'
-                '<td><span class="compact-label" aria-hidden="true">마지막 Direct 측정</span>'
-                f'{display_time(status.last_direct_at)}<small class="{sync_class}">{direct_sync}</small></td>'
+                '<td><span class="compact-label" aria-hidden="true">Direct 측정</span>'
+                f'<strong>{escape(map_direct[0])}</strong><small>Map · {escape(map_direct[1])}</small>'
+                f'<small class="{sync_class}">History · {display_time(status.last_direct_at)} · {direct_sync}</small></td>'
                 f'<td><span class="compact-label" aria-hidden="true">최근 적격 BLE 관측</span>{ble_observed}</td>'
                 '<td><span class="compact-label" aria-hidden="true">마지막 미션 최종 완료</span>'
                 f'{last_completed}<small>현장 공백: {gap_label}</small></td></tr>'
@@ -543,6 +568,12 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             if selected else ""
         )
         rows = "\n".join(row.html for row in ordered) or '<tr><td class="empty" colspan="7">조건에 맞는 센서가 없습니다.</td></tr>'
+        last_map_success = map_snapshot["last_success_at"]
+        map_status = {"NOT_CHECKED": "조회 대기", "IN_FLIGHT": "조회 중",
+                      "SUCCESS": "조회 완료", "FAILED": "조회 실패"}[map_snapshot["status"]]
+        map_note = f"연구실 최신 Direct (Map) · {map_status}"
+        if last_map_success:
+            map_note += f" · 마지막 조회 성공 {display_time(datetime.fromisoformat(last_map_success))} KST"
         return HTMLResponse(
             template.substitute(
                 logout=(
@@ -559,6 +590,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 state_counts=render_state_counts(listed),
                 checkpoint_class="warning" if checkpoint_error is not None else "muted",
                 evaluated_at=display_time(now), ble_checkpoint_note=escape(checkpoint_note), rows=rows,
+                map_note=escape(map_note),
                 need_options=options_html(NEED_OPTIONS, query["need"]),
                 state_options=options_html(STATE_OPTIONS, query["state"]),
                 reason_options=options_html(REASON_OPTIONS, query["reason"]),
