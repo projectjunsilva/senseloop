@@ -168,7 +168,7 @@ final class ApiJson {
             result.add(new MissionDto(requireString(mission, "sensorId"),
                     requireString(mission, "locationName"), requireString(mission, "participationMode"),
                     string(mission, "unavailableReason"), intValue(mission, "recommendationScore"),
-                    eligible, cooldown, listId));
+                    eligible, cooldown, listId, doubleValue(mission, "latitude"), doubleValue(mission, "longitude")));
         }
         return result;
     }
