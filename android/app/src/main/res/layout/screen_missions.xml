@@ -1,21 +1,83 @@
-<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:background="@color/background">
-  <ScrollView android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="top" android:orientation="horizontal" android:padding="16dp" android:background="@color/navy_deep">
-        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-          <TextView style="@style/PlayHeading" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="캠퍼스 탐험" android:drawablePadding="6dp" android:padding="0dp" android:gravity="start" android:textColor="@color/white" />
-          <TextView style="@style/PlayCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:text="캠퍼스 곳곳에서 알을 찾아 몬스터를 모아 보세요." android:padding="0dp" android:textColor="@color/white" />
-          <TextView android:id="@+id/txtWalletSummary" style="@style/PlayCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="start" android:padding="10dp" android:visibility="gone" android:background="@android:color/transparent" android:textColor="@color/white" android:fontFamily="sans-serif-rounded" android:textStyle="bold" />
-          <include layout="@layout/view_game_hud" />
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/bg_wood_header" android:orientation="vertical"
+        android:paddingStart="14dp" android:paddingTop="12dp" android:paddingEnd="14dp" android:paddingBottom="15dp">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:gravity="center_vertical" android:orientation="horizontal">
+            <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Large"
+                android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                android:accessibilityHeading="true" android:text="탐험" />
+            <include layout="@layout/view_coin_pit" />
         </LinearLayout>
-        <ImageView android:layout_width="82dp" android:layout_height="93dp" android:layout_marginStart="6dp" android:importantForAccessibility="no" android:scaleType="fitCenter" android:src="@drawable/egg_0" android:visibility="gone" />
-      </LinearLayout>
-      <Button android:id="@+id/btnSessionRecovery" style="@style/UiSecondaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:text="진행 중인 탐험 확인" android:visibility="gone" />
-      <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="18dp" android:layout_marginBottom="12dp" android:gravity="center_vertical" android:orientation="horizontal">
-        <Button android:id="@+id/btnRecommended" style="@style/UiSecondaryButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_marginEnd="6dp" android:layout_weight="1" android:text="추천 장소" />
-        <Button android:id="@+id/btnManual" style="@style/UiSecondaryButton" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="직접 고르기" />
-      </LinearLayout>
-      <LinearLayout android:id="@+id/dynamicMissionList" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" />
+
+        <include layout="@layout/view_game_hud" />
     </LinearLayout>
-  </ScrollView>
-</FrameLayout>
+
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:clipToPadding="false" android:fillViewport="true">
+
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingStart="12dp" android:paddingTop="14dp"
+            android:paddingEnd="12dp" android:paddingBottom="16dp">
+
+            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:background="@drawable/rail_wood" android:orientation="horizontal">
+                <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnRecommended" style="@style/WoodTab"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:text="추천 장소" />
+                <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnManual" style="@style/WoodTab"
+                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                    android:layout_marginStart="6dp" android:text="직접 고르기" />
+            </LinearLayout>
+
+            <TextView android:id="@+id/txtWalletSummary" style="@style/StageNote"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="10dp" android:visibility="gone" />
+
+            <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnSessionRecovery" style="@style/WoodButton.Cream"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:text="진행 중인 탐험 확인" android:visibility="gone" />
+
+            <!-- Shown when the monster inventory has no free slot. -->
+            <FrameLayout android:id="@+id/inventoryFullCard"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:visibility="gone">
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp" android:background="@drawable/panel_cream_alert"
+                    android:gravity="center_vertical" android:orientation="horizontal"
+                    android:paddingStart="14dp" android:paddingTop="22dp" android:paddingEnd="14dp" android:paddingBottom="14dp">
+                    <ImageView android:layout_width="48dp" android:layout_height="48dp"
+                        android:importantForAccessibility="no" android:src="@drawable/ghost_unknown" />
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                        android:layout_marginStart="12dp" android:layout_marginEnd="10dp"
+                        android:layout_weight="1" android:orientation="vertical">
+                        <TextView style="@style/WoodBody" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:text="몬스터 보관함이 가득 찼어요."
+                            android:textStyle="bold" />
+                        <TextView style="@style/WoodNote" android:layout_width="match_parent"
+                            android:layout_height="wrap_content" android:text="보관함에 자리를 비우면 탐험할 수 있어요." />
+                    </LinearLayout>
+                    <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnInventoryFullOpen"
+                        style="@style/WoodButton.CreamSmall"
+                        android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="보관함" />
+                </LinearLayout>
+
+                <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Small"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp" android:background="@drawable/panel_plaque_red"
+                    android:paddingStart="14dp" android:paddingTop="4dp" android:paddingEnd="14dp"
+                    android:paddingBottom="8dp" android:text="알림" android:textSize="16sp" />
+            </FrameLayout>
+
+            <LinearLayout android:id="@+id/dynamicMissionList"
+                android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="12dp" android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

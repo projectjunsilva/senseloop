@@ -1,10 +1,39 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:orientation="vertical" android:background="@drawable/bg_panel">
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_vertical" android:orientation="horizontal">
-    <ImageView android:layout_width="56dp" android:layout_height="56dp" android:layout_marginEnd="10dp" android:background="@drawable/bg_egg_glow" android:importantForAccessibility="no" android:padding="5dp" android:scaleType="fitCenter" android:src="@drawable/egg_0" />
-    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-      <TextView android:id="@+id/txtExplorePlace" style="@style/UiSectionTitle" android:layout_width="match_parent" android:layout_height="wrap_content" />
-      <TextView android:id="@+id/txtExploreHint" style="@style/PlayCaption" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="3dp" android:fontFamily="sans-serif-rounded" />
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="wrap_content"
+    android:layout_marginBottom="12dp" android:background="@drawable/panel_cream"
+    android:gravity="center_vertical" android:orientation="horizontal"
+    android:paddingStart="10dp" android:paddingTop="10dp" android:paddingEnd="12dp" android:paddingBottom="14dp">
+
+    <FrameLayout android:layout_width="72dp" android:layout_height="72dp"
+        android:background="@drawable/tile_normal">
+        <ImageView android:id="@+id/imgExploreEgg"
+            android:layout_width="54dp" android:layout_height="54dp" android:layout_gravity="center"
+            android:importantForAccessibility="no" android:scaleType="fitCenter" android:src="@drawable/egg_0" />
+    </FrameLayout>
+
+    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+        android:layout_marginStart="12dp" android:layout_marginEnd="10dp"
+        android:layout_weight="1" android:orientation="vertical">
+        <TextView android:id="@+id/txtExplorePlace" style="@style/WoodHeading"
+            android:layout_width="match_parent" android:layout_height="wrap_content" />
+        <TextView android:id="@+id/txtExploreHint" style="@style/WoodNote"
+            android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" />
     </LinearLayout>
-  </LinearLayout>
-  <Button android:id="@+id/btnOpenExplore" style="@style/UiPrimaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:text="탐험 보기" />
+
+    <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnOpenExplore" style="@style/WoodButton.Small"
+        android:layout_width="wrap_content" android:layout_height="50dp" android:minHeight="50dp"
+        android:text="출발" android:textSize="19sp" />
+
+    <!-- Cooldown: replaces the start button while the place is closed. -->
+    <LinearLayout android:id="@+id/exploreCooldownPit"
+        android:layout_width="64dp" android:layout_height="56dp"
+        android:background="@drawable/pit" android:gravity="center" android:orientation="vertical"
+        android:paddingTop="3dp" android:visibility="gone">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp"
+            android:importantForAccessibility="no" android:src="@drawable/ic_clock_gold" />
+        <TextView android:id="@+id/txtExploreCooldown" style="@style/WoodHeading"
+            android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="2dp"
+            android:textColor="@color/gold" android:textSize="17sp" />
+    </LinearLayout>
 </LinearLayout>

@@ -1,0 +1,7 @@
+<resources>
+    <declare-styleable name="OutlineText">
+        <attr name="outlineColor" format="color" />
+        <attr name="outlineWidth" format="dimension" />
+        <attr name="outlineDrop" format="dimension" />
+    </declare-styleable>
+</resources>

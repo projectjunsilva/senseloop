@@ -1,17 +1,121 @@
-<ScrollView xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:fillViewport="true">
-  <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:padding="20dp">
-    <TextView style="@style/UiTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:text="상점" android:background="@drawable/bg_title_plaque" android:padding="14dp" android:gravity="center" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/bg_panel" android:padding="20dp" android:layout_marginBottom="16dp">
-      <TextView style="@style/UiTitle" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:text="내 코인" android:id="@+id/txtShopBalance" android:background="@drawable/bg_title_plaque" android:padding="14dp" android:gravity="center" />
-      <TextView style="@style/UiText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:text="받을 수 있는 코인" android:id="@+id/txtShopPending" />
-      <Button android:id="@+id/btnSettle" style="@style/UiPrimaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="코인 받기" android:drawableStart="@drawable/game_star" android:drawablePadding="8dp" />
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical">
+
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:background="@drawable/bg_wood_header" android:gravity="center_vertical" android:orientation="horizontal"
+        android:paddingStart="14dp" android:paddingTop="12dp" android:paddingEnd="14dp" android:paddingBottom="15dp">
+        <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Large"
+            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+            android:accessibilityHeading="true" android:text="상점" />
+        <include layout="@layout/view_coin_pit" />
     </LinearLayout>
-    <ImageView android:layout_width="match_parent" android:layout_height="216dp" android:background="@drawable/bg_title_plaque" android:padding="20dp" android:scaleType="fitCenter" android:contentDescription="곡괭이" android:src="@drawable/pickaxe_2" android:layout_marginBottom="14dp" android:id="@+id/imgShopPickaxe" />
-    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:background="@drawable/bg_panel" android:padding="20dp" android:layout_marginBottom="16dp">
-      <TextView style="@style/UiText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:text="곡괭이" android:id="@+id/txtShopPickaxe" />
-      <TextView style="@style/UiNote" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" android:text="다음 강화 비용" android:id="@+id/txtShopNext" />
-    </LinearLayout>
-    <TextView android:id="@+id/txtShopEffect" style="@style/UiText" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" />
-    <Button android:id="@+id/btnUpgrade" style="@style/UiPrimaryButton" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="곡괭이 강화" />
-  </LinearLayout>
-</ScrollView>
+
+    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+        android:fillViewport="true">
+        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+            android:orientation="vertical" android:paddingStart="12dp" android:paddingTop="14dp"
+            android:paddingEnd="12dp" android:paddingBottom="16dp">
+
+            <!-- My coins -->
+            <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp" android:background="@drawable/panel_cream" android:orientation="vertical"
+                    android:paddingStart="14dp" android:paddingTop="22dp" android:paddingEnd="14dp" android:paddingBottom="14dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center_vertical" android:orientation="horizontal">
+                        <ImageView android:layout_width="44dp" android:layout_height="44dp"
+                            android:importantForAccessibility="no" android:src="@drawable/coin" />
+                        <TextView android:id="@+id/txtShopBalance" style="@style/WoodHeading"
+                            android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                            android:layout_marginStart="10dp" android:accessibilityLiveRegion="polite" android:textSize="32sp" />
+                    </LinearLayout>
+                    <View android:layout_width="match_parent" android:layout_height="2dp"
+                        android:layout_marginTop="10dp" android:layout_marginBottom="10dp" android:background="@color/cream_dark" />
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center_vertical" android:orientation="horizontal">
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                            android:layout_marginEnd="10dp" android:layout_weight="1" android:orientation="vertical">
+                            <TextView android:id="@+id/txtShopPending" style="@style/WoodBody"
+                                android:layout_width="match_parent" android:layout_height="wrap_content" />
+                            <TextView android:id="@+id/txtShopSettledAt" style="@style/WoodNote"
+                                android:layout_width="match_parent" android:layout_height="wrap_content" android:visibility="gone" />
+                        </LinearLayout>
+                        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnSettle" style="@style/WoodButton.Small"
+                            android:layout_width="wrap_content" android:layout_height="48dp" android:minHeight="48dp"
+                            android:text="코인 받기" />
+                    </LinearLayout>
+                </LinearLayout>
+                <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Small"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp" android:background="@drawable/panel_plaque"
+                    android:paddingStart="14dp" android:paddingTop="4dp" android:paddingEnd="14dp"
+                    android:paddingBottom="8dp" android:text="내 코인" android:textSize="16sp" />
+            </FrameLayout>
+
+            <!-- Pickaxe upgrade -->
+            <FrameLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                android:layout_marginTop="16dp">
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:layout_marginTop="14dp" android:background="@drawable/panel_cream" android:orientation="vertical"
+                    android:paddingStart="14dp" android:paddingTop="22dp" android:paddingEnd="14dp" android:paddingBottom="16dp">
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:gravity="center_vertical" android:orientation="horizontal">
+                        <FrameLayout android:layout_width="60dp" android:layout_height="60dp"
+                            android:background="@drawable/btn_blue_rest">
+                            <ImageView android:id="@+id/imgShopPickaxe"
+                                android:layout_width="46dp" android:layout_height="46dp" android:layout_gravity="center"
+                                android:layout_marginBottom="2dp" android:contentDescription="곡괭이"
+                                android:scaleType="fitCenter" android:src="@drawable/pickaxe_1" />
+                        </FrameLayout>
+                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content"
+                            android:layout_marginStart="12dp" android:layout_weight="1" android:orientation="vertical">
+                            <TextView android:id="@+id/txtShopPickaxe" style="@style/WoodHeading"
+                                android:layout_width="match_parent" android:layout_height="wrap_content" android:textSize="22sp" />
+                            <TextView android:id="@+id/txtShopEffect" style="@style/WoodNote"
+                                android:layout_width="match_parent" android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp" android:textSize="14sp" />
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp" android:gravity="center_vertical" android:orientation="horizontal">
+                        <include android:id="@+id/shopStep1" layout="@layout/view_pickaxe_step" />
+                        <TextView android:layout_width="18dp" android:layout_height="wrap_content" android:gravity="center"
+                            android:importantForAccessibility="no" android:text="›" android:textColor="@color/text_brown"
+                            android:textSize="22sp" android:textStyle="bold" />
+                        <include android:id="@+id/shopStep2" layout="@layout/view_pickaxe_step" />
+                        <TextView android:layout_width="18dp" android:layout_height="wrap_content" android:gravity="center"
+                            android:importantForAccessibility="no" android:text="›" android:textColor="@color/text_brown"
+                            android:textSize="22sp" android:textStyle="bold" />
+                        <include android:id="@+id/shopStep3" layout="@layout/view_pickaxe_step" />
+                    </LinearLayout>
+
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="12dp" android:gravity="center_vertical" android:orientation="horizontal">
+                        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                            android:text="다음 강화 비용" android:textColor="@color/text_brown_soft" android:textSize="15sp" />
+                        <ImageView android:id="@+id/imgShopNextCoin" android:layout_width="24dp" android:layout_height="24dp"
+                            android:layout_marginEnd="4dp" android:importantForAccessibility="no" android:src="@drawable/coin" />
+                        <TextView android:id="@+id/txtShopNext" style="@style/WoodHeading"
+                            android:layout_width="wrap_content" android:layout_height="wrap_content" android:textSize="21sp" />
+                    </LinearLayout>
+
+                    <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnUpgrade" style="@style/WoodButton"
+                        android:layout_width="match_parent" android:layout_height="54dp" android:layout_marginTop="12dp"
+                        android:text="곡괭이 강화" />
+                    <TextView android:id="@+id/txtShopShortfall" style="@style/WoodNote"
+                        android:layout_width="match_parent" android:layout_height="wrap_content"
+                        android:layout_marginTop="6dp" android:gravity="center" android:textColor="#8A4B00"
+                        android:visibility="gone" />
+                </LinearLayout>
+                <kr.ac.cbnu.senseloop.OutlineTextView style="@style/WoodTitle.Small"
+                    android:layout_width="wrap_content" android:layout_height="wrap_content"
+                    android:layout_marginStart="12dp" android:background="@drawable/panel_plaque"
+                    android:paddingStart="14dp" android:paddingTop="4dp" android:paddingEnd="14dp"
+                    android:paddingBottom="8dp" android:text="곡괭이 강화" android:textSize="16sp" />
+            </FrameLayout>
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- One pickaxe level in the upgrade path. MainActivity marks the current level. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+    android:background="@drawable/step_card" android:gravity="center_horizontal" android:orientation="vertical"
+    android:paddingTop="8dp" android:paddingBottom="12dp">
+    <ImageView android:id="@+id/stepPickaxe"
+        android:layout_width="46dp" android:layout_height="46dp"
+        android:importantForAccessibility="no" android:scaleType="fitCenter" />
+    <TextView android:id="@+id/stepLevel"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:textColor="@color/text_brown_soft" android:textSize="13sp" />
+    <TextView android:id="@+id/stepDps" style="@style/WoodHeading"
+        android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_marginTop="2dp" android:textSize="18sp" />
+</LinearLayout>

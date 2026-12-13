@@ -1,1 +1,40 @@
-<resources><color name="navy">#23324A</color><color name="navy_deep">#172840</color><color name="surface">#EAF0FA</color><color name="surface_strong">#D9E3F4</color><color name="background">#F5F7FC</color><color name="white">#FFFFFF</color><color name="soft">#68778E</color><color name="primary">#3564D8</color><color name="primary_pressed">#274CAE</color><color name="mint">#427D73</color><color name="outline">#D7DEEA</color><color name="gold">#947025</color><color name="danger">#A74560</color><color name="danger_surface">#FFF0F3</color><color name="success">#347366</color><color name="success_surface">#EAF6F1</color><color name="warning_surface">#FFF5E3</color><color name="disabled">#9296A8</color></resources>
+<resources>
+    <!-- Wood frame palette -->
+    <color name="ink">#2B1A10</color>
+    <color name="wood">#9C6B45</color>
+    <color name="wood_light">#C08E63</color>
+    <color name="wood_dark">#6E4529</color>
+    <color name="wood_nav">#5A3A24</color>
+    <color name="wood_tab">#EBCB94</color>
+    <color name="plaque">#8A5A38</color>
+    <color name="plaque_light">#B98457</color>
+    <color name="plaque_dark">#5E3A22</color>
+    <color name="cream">#F6E7C8</color>
+    <color name="cream_light">#FFF6E2</color>
+    <color name="cream_dark">#E2C795</color>
+    <color name="pit">#3A2418</color>
+    <color name="pit_shadow">#22140C</color>
+    <color name="stage">#55648A</color>
+    <color name="text_brown">#3A2418</color>
+    <color name="text_brown_soft">#6B4A33</color>
+    <color name="gold">#FFD54A</color>
+    <color name="mint">#7EE2A8</color>
+    <color name="coral">#FF8A7A</color>
+    <color name="coral_text">#FF9E8F</color>
+    <color name="star">#FFC21A</color>
+    <color name="star_off">#D9C7A6</color>
+    <color name="btn_blue">#4EA6EC</color>
+    <color name="btn_blue_light">#9AD2F8</color>
+    <color name="btn_blue_dark">#2C74B8</color>
+    <color name="btn_cream">#F2D6A6</color>
+    <color name="btn_cream_light">#FBEBCB</color>
+    <color name="btn_cream_dark">#C9965C</color>
+    <color name="btn_red">#D9574C</color>
+    <color name="btn_red_light">#F08A80</color>
+    <color name="btn_red_dark">#A33A31</color>
+    <color name="btn_off">#CFC6B8</color>
+    <color name="btn_off_dark">#AFA595</color>
+    <color name="btn_off_text">#4F463D</color>
+    <color name="white">#FFFFFF</color>
+    <color name="overlay_scrim">#99170E08</color>
+</resources>

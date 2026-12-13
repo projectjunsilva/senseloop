@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Coin counter: a dark pit with the coin image hanging over its left edge. -->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="wrap_content" android:layout_height="44dp"
+    android:layout_marginStart="12dp">
+
+    <LinearLayout
+        android:layout_width="wrap_content" android:layout_height="34dp"
+        android:layout_gravity="center_vertical" android:layout_marginStart="18dp"
+        android:background="@drawable/pit" android:gravity="center_vertical"
+        android:minWidth="88dp" android:paddingStart="20dp" android:paddingEnd="12dp">
+
+        <kr.ac.cbnu.senseloop.OutlineTextView
+            android:id="@+id/txtHudCoins" style="@style/WoodTitle.Gold"
+            android:layout_width="wrap_content" android:layout_height="wrap_content"
+            android:accessibilityLiveRegion="polite" android:text="—" android:textSize="20sp" />
+    </LinearLayout>
+
+    <ImageView
+        android:layout_width="42dp" android:layout_height="42dp"
+        android:layout_gravity="center_vertical" android:contentDescription="코인"
+        android:src="@drawable/coin" />
+</FrameLayout>
