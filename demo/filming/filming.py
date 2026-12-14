@@ -240,11 +240,11 @@ def filming_login(csrf, invalid=False):
     nonce = secrets.token_urlsafe(18)
     headers = dict(admin_auth.PRIVATE_HEADERS)
     headers["Content-Security-Policy"] += f"; style-src 'nonce-{nonce}'"
-    message = '<p role="alert">로그인에 실패했어요. 촬영 서버를 실행한 창의 최신 비밀번호를 확인하세요.</p>' if invalid else ""
+    message = '<p role="alert">아이디 또는 비밀번호를 확인하세요.</p>' if invalid else ""
     return HTMLResponse(
         f"""<!doctype html><html lang="ko"><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
-        <title>SenseLoop 촬영용 관리자</title>
+        <title>SenseLoop 관리자</title>
         <style nonce="{nonce}">
         body {{font:16px/1.6 system-ui,sans-serif;color:#202b3b;background:#f2f5f8;margin:10vh auto;
               max-width:26rem;padding:1rem}}
@@ -253,8 +253,7 @@ def filming_login(csrf, invalid=False):
                       border-radius:.5rem}} button {{background:#263a57;color:white;cursor:pointer}}
         [role=alert] {{color:#ad1830}}
         </style>
-        <h1>SenseLoop 촬영용 관리자</h1>
-        <p>촬영 서버를 실행한 창에서 Password 뒤에 표시된 비밀번호를 입력하세요. 서버를 다시 켜면 비밀번호가 바뀝니다.</p>{message}
+        <h1>SenseLoop 관리자</h1>{message}
         <form action="/admin/login" method="post">
         <label>아이디 <input name="username" value="demo" autocomplete="username" readonly></label>
         <label>비밀번호 <input type="password" name="password" autocomplete="off" required autofocus></label>
