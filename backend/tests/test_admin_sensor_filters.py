@@ -11,10 +11,11 @@ from tempfile import TemporaryDirectory
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+from admin_campus_map import EAST, NORTH, SCRIPT_HASH, SOUTH, WEST, position
 from admin_sensor_view import SensorListRow, create_admin_router, sort_rows
 from direct_history_pipeline import collect_direct_window
 from field_ble_quality_store import refresh_field_ble_checkpoints
-from research_map import MapClient, sync_map
+from research_map import MapClient, MapFetchError, sync_map
 from test_ble_measurement_time import binding, event
 from sensor_read_model import DirectSnapshot
 from test_sensor_read_model import HistorySource
@@ -75,6 +76,7 @@ class AdminSensorFiltersTest(unittest.TestCase):
             response = self.endpoint(_=None, **kwargs)
         self.assertEqual(200, response.status_code)
         self.assertEqual("no-store", response.headers["cache-control"])
+        self.assertIn(f"script-src 'sha256-{SCRIPT_HASH}'", response.headers["content-security-policy"])
         self.assertEqual(self.before, self.path.read_bytes())
         return response.body.decode()
 
@@ -99,6 +101,79 @@ class AdminSensorFiltersTest(unittest.TestCase):
         page = self.page(state="PENDING", need="HIGH")
         self.assertIn("센서 0대 / 전체 34대", page)
         self.assertIn("조건에 맞는 센서가 없습니다.", page)
+
+    def test_campus_map_renders_cached_coordinates_with_list_states_and_filters(self):
+        def location(number, latitude, longitude, mode="direct"):
+            return {
+                "sensor": sensor(number), "mode": mode, "latitude": latitude, "longitude": longitude,
+            }
+
+        client = Mock(spec=MapClient)
+        client.fetch.return_value = [
+            location(2, 36.628, 127.457),
+            location(5, 36.627, 127.459, "mobile"),
+            location(6, 36.629, 127.460),
+            location(3, 36.627, 127.456),
+            location(3, 36.630, 127.462, "mobile"),
+            location(4, 36.680, 127.457),
+            location(7, 0, 0),
+        ]
+        sync_map(self.path, client, clock=lambda: NOW)
+        client.fetch.side_effect = MapFetchError("MAP_CONNECTION_FAILED")
+        sync_map(self.path, client, clock=lambda: NOW + timedelta(minutes=1))
+        self.before = self.path.read_bytes()
+
+        page = self.page(sensor=sensor(2), panel="quality")
+        self.assertLess(page.index('class="filters"'), page.index('id="campus-map-title"'))
+        self.assertLess(page.index('id="campus-map-title"'), page.index('aria-label="센서 상태 목록"'))
+        self.assertIn("지도에 3대 / 조회 결과 34대 · 좌표 미확인 30대 · 지도 범위 밖 1대", page)
+        self.assertIn('sensor 03</a><span>좌표 충돌</span>', page)
+        self.assertIn('sensor 04</a><span>지도 범위 밖</span>', page)
+        self.assertIn('sensor 07</a><span>좌표 오류</span>', page)
+        self.assertIn('sensor 08</a><span>좌표 없음</span>', page)
+        self.assertIn('data-reason="Direct 지연 · 5분 이상"', page)
+        self.assertIn("© OpenStreetMap contributors", page)
+        pins = re.findall(r'<a class="campus-pin ([^"]+)" href="([^"]+)"[^>]+>(\d+)</a>', page)
+        self.assertEqual(["02", "05", "06"], [number for _, _, number in pins])
+        for state, href, number in pins:
+            self.assertIn(f'class="state {state}"', self.rows(page)[f"sensor {number}"])
+            link = urlsplit(unescape(href))
+            query = parse_qs(link.query)
+            self.assertEqual([f"sensor {number}"], query["sensor"])
+            self.assertEqual(["overview"], query["panel"])
+            self.assertEqual("sensor-detail-title", link.fragment)
+        self.assertRegex(page, r'<a class="campus-pin caution"[^>]+aria-current="true">02</a>')
+
+        filtered = self.page(state="CAUTION", need="MEDIUM", direct_sync="UNAVAILABLE", sort="need")
+        self.assertEqual([sensor(2)], list(self.rows(filtered)))
+        self.assertRegex(filtered, r'<a class="campus-pin caution"[^>]+need=MEDIUM[^>]+state=CAUTION'
+                                   r'[^>]+direct_sync=UNAVAILABLE[^>]+sort=need[^>]+>02</a>')
+        self.assertNotIn('class="campus-pin pending"', filtered)
+        self.assertNotIn('class="campus-pin inspection_candidate"', filtered)
+        self.assertNotIn('class="campus-missing"', filtered)
+        legend = filtered.split('class="campus-map-legend"', 1)[1].split('</ul>', 1)[0]
+        links = {state: urlsplit(unescape(href)) for state, href in
+                 re.findall(r'<li class="([^"]+)"><a href="([^"]+)"', legend)}
+        self.assertEqual("campus-map", links["caution"].fragment)
+        self.assertEqual(["ALL"], parse_qs(links["caution"].query)["state"])
+        replaced = parse_qs(links["pending"].query)
+        self.assertEqual(["PENDING"], replaced["state"])
+        self.assertEqual(["MEDIUM"], replaced["need"])
+        self.assertEqual(["UNAVAILABLE"], replaced["direct_sync"])
+        self.assertEqual(["need"], replaced["sort"])
+
+    def test_campus_map_with_no_coordinates_still_has_the_local_basemap(self):
+        page = self.page()
+        self.assertIn("현재 조회 결과에 지도에 표시할 수 있는 센서가 없습니다.", page)
+        self.assertIn('<svg class="campus-basemap"', page)
+        self.assertIn('data-map-action="reset"', page)
+        self.assertEqual(1, page.count("<script>"))
+        self.assertNotIn("tile.openstreetmap.org", page)
+        self.assertEqual((0, 0), position(NORTH, WEST))
+        x, y = position(SOUTH, EAST)
+        self.assertAlmostEqual(100, x)
+        self.assertAlmostEqual(100, y)
+        self.assertIsNone(position(NORTH + 0.001, WEST))
 
     def test_admin_displays_confirmed_long_absence_and_map_only_warning(self):
         collect_direct_window(
@@ -201,7 +276,6 @@ class AdminSensorFiltersTest(unittest.TestCase):
         self.assertEqual(3, page.count('class="tile caution"'))
         self.assertNotIn('class="tile inspection_candidate"', page)
         self.assertNotIn('<nav class="board"', self.page(state="PENDING", need="HIGH"))
-        self.assertNotIn("<script", page)
         self.assertIn('class="tile pending"', self.page())
         self.assertIn('class="tile inspection_candidate"', self.page(need="HIGH"))
 

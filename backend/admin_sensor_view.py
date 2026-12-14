@@ -7,7 +7,7 @@ from collections import Counter
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from html import escape
+from html import escape, unescape
 from pathlib import Path
 from string import Template
 from typing import Callable, Literal
@@ -18,6 +18,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.security import HTTPBasic, HTTPBasicCredentials
 
 from admin_auth import AdminError, authenticated_session
+from admin_campus_map import ASPECT_RATIO, BASEMAP_HTML, SCRIPT_HASH, SCRIPT_HTML, position
 from admin_measurement_history import render_measurement_history
 from admin_field_missions import render_field_mission_details
 from admin_quality_view import reason_label, render_quality_detail
@@ -26,6 +27,7 @@ from analysis_snapshot import CHECKPOINT_ERRORS, configured_max_sync_lag, evalua
 from measurement_quality_store import read_recent_quality_transitions
 from direct_history_pipeline import KST
 from direct_status import DIRECT_ABSENCE_SECONDS
+from map_read_model import coordinate_info
 from research_map import read_map_snapshot
 from sensor_measurement_history import read_direct_measurement_history, read_measurement_history
 from sensor_analysis.history import canonical_sensor, number
@@ -136,6 +138,8 @@ class SensorListRow:
     direct: DirectSnapshot
     field_gap_ms: int | None
     html: str
+    map_direct: tuple[str, str] = ("측정값 없음", "측정 시각 미확인")
+    reason_summary: str = ""
 
     @property
     def direct_sync(self) -> str:
@@ -357,6 +361,86 @@ def render_board(rows, query, selected):
     if not tiles:
         return ""
     return '<nav class="board" aria-label="번호순 센서 바로가기">' + "".join(tiles) + "</nav>"
+
+
+def render_campus_map(rows, map_snapshot, query, selected):
+    pins = []
+    excluded = []
+    filters = {k: v for k, v in query.items() if k not in ("panel", "rh_days")}
+    counts = Counter()
+    coordinate_labels = {"MISSING": "좌표 없음", "INVALID": "좌표 오류", "CONFLICT": "좌표 충돌"}
+    for row in rows:
+        info = coordinate_info(map_snapshot, row.sensor)
+        status = info["coordinateStatus"]
+        point = position(info["latitude"], info["longitude"]) if status == "AVAILABLE" else None
+        overview = admin_link({**filters, "panel": "overview"}, row.sensor) + "#sensor-detail-title"
+        if not point:
+            counts["outside" if status == "AVAILABLE" else "unavailable"] += 1
+            reason = coordinate_labels.get(status, "지도 범위 밖")
+            excluded.append(f'<li><a class="missing-link" href="{overview}">{row.sensor}</a><span>{reason}</span></li>')
+            continue
+        x, y = point
+        label = f"{row.sensor} · {STATE_NAMES[row.state]}"
+        current = ' aria-current="true"' if row.sensor == selected else ""
+        values, measured = row.map_direct
+        pins.append(
+            f'<a class="campus-pin {row.state.lower()}" href="{overview}"'
+            f' style="--pin-x:{x:.4f}%;--pin-y:{y:.4f}%"'
+            f' data-values="{escape(values)}" data-measured="{escape(measured)}"'
+            f' data-history="{display_time(row.direct.last_direct_at)}"'
+            f' data-reason="{escape(row.reason_summary)}" data-need="{LEVEL_NAMES[row.level]}"'
+            f' aria-label="{label}"{current}>{row.sensor.split()[-1]}</a>'
+        )
+        counts[row.state] += 1
+
+    header = (
+        '<section class="card campus-map" id="campus-map" aria-labelledby="campus-map-title">'
+        '<div class="campus-map-head"><h3 id="campus-map-title">캠퍼스 지도</h3>'
+        f'<p class="muted">지도에 {len(pins)}대 / 조회 결과 {len(rows)}대'
+        + (f' · 좌표 미확인 {counts["unavailable"]}대' if counts["unavailable"] else "")
+        + (f' · 지도 범위 밖 {counts["outside"]}대' if counts["outside"] else "")
+        + "</p></div>"
+    )
+    empty = ('<p class="muted">현재 조회 결과에 지도에 표시할 수 있는 센서가 없습니다.</p>'
+             if not pins else "")
+    legend = []
+    for key in ("INSPECTION_CANDIDATE", "CAUTION", "PENDING", "NORMAL"):
+        active = query["state"] == key
+        target = {**query, "state": "ALL" if active else key}
+        if selected:
+            target["sensor"] = selected
+        action = "필터 해제" if active else "필터 적용"
+        name = STATE_NAMES[key]
+        legend.append(
+            f'<li class="{key.lower()}"><a href="{admin_link(target)}#campus-map"'
+            f' aria-current="{str(active).lower()}" aria-label="{name} {counts[key]}대 {action}">'
+            f'<span>{name}</span><strong>{counts[key]}대</strong></a></li>'
+        )
+    missing = (
+        '<details class="campus-missing"><summary>지도 미표시 ' + str(len(excluded)) + '대</summary>'
+        f'<ul>{"".join(excluded)}</ul></details>'
+    ) if excluded else ""
+    return (
+        header + empty + '<div class="campus-map-body">'
+        '<div class="campus-map-stage">'
+        f'<div class="campus-map-viewport" role="region" aria-label="캠퍼스 지도" tabindex="0"'
+        f' style="aspect-ratio:{ASPECT_RATIO:.6f}">'
+        '<span class="campus-north" aria-hidden="true">↑ N</span>'
+        f'<div class="campus-map-content">{BASEMAP_HTML}'
+        f'<nav aria-label="지도에서 센서 개요 열기">{"".join(pins)}</nav></div>'
+        '<div class="campus-popup" hidden></div></div>'
+        '<div class="campus-map-footer">'
+        '<a class="campus-map-credit" href="https://www.openstreetmap.org/copyright">'
+        '© OpenStreetMap contributors</a>'
+        '<div class="campus-map-controls" role="group" aria-label="지도 배율" hidden>'
+        '<button type="button" data-map-action="out" aria-label="지도 축소">−</button>'
+        '<button type="button" data-map-action="in" aria-label="지도 확대">+</button>'
+        '<button type="button" data-map-action="reset" aria-label="캠퍼스 전체 보기">전체</button></div>'
+        '</div></div>'
+        '<div class="campus-map-side">'
+        f'<ul class="campus-map-legend" aria-label="지도에 표시한 센서 상태별 개수">{"".join(legend)}</ul>'
+        f'{missing}</div></div></section>' + SCRIPT_HTML
+    )
 
 
 def render_field_summary(field, checkpoint_note, ble_observed, last_completed, gap):
@@ -597,7 +681,11 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 '<td><span class="compact-label" aria-hidden="true">최근 적격 BLE 관측</span>'
                 f'{ble_observed if field.ble_checkpoint_error else cell_time(field.last_ble_observed_at)}</td>'
                 '<td><span class="compact-label" aria-hidden="true">마지막 미션 최종 완료</span>'
-                f'{cell_time(field.last_completed_at)}<small>현장 공백: {gap_label}</small></td></tr>'
+                f'{cell_time(field.last_completed_at)}<small>현장 공백: {gap_label}</small></td></tr>',
+                map_direct=map_direct,
+                reason_summary=" · ".join(unescape(label) for label in labels) or (
+                    "근거 부족 · " + ", ".join(missing) if state == "PENDING" and missing else empty_label
+                ),
             )
 
             if matches_filters(row, **filters):
@@ -636,6 +724,7 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
                 attention_count=sum(state in ("INSPECTION_CANDIDATE", "CAUTION") for state in all_states),
                 state_stats=render_state_stats(all_states),
                 board=render_board(listed, sensor_query, selected),
+                campus_map=render_campus_map(ordered, map_snapshot, navigation if selected else query, selected),
                 pager=render_pager(ordered, selected, navigation),
                 applied=render_applied(dict(navigation, sensor=selected) if selected else query),
                 state_counts=render_state_counts(listed),
@@ -652,7 +741,9 @@ def create_admin_router(database_path: Callable[[], Path]) -> APIRouter:
             ),
             headers={
                 "Cache-Control": "no-store",
-                "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+                "Content-Security-Policy": f"default-src 'none'; script-src 'sha256-{SCRIPT_HASH}'; "
+                                           "style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",
+                "Referrer-Policy": "strict-origin-when-cross-origin",
                 "X-Content-Type-Options": "nosniff",
             },
         )
