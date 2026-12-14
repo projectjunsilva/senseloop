@@ -7,6 +7,7 @@ import argparse
 from collections import Counter
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
+from html import escape
 import json
 import os
 from pathlib import Path
@@ -40,7 +41,11 @@ def sid(n):
 VISIBLE = set(range(1, 35)) - {11, 19, 24, 25, 27, 30, 34}
 NORMAL = VISIBLE - {7, 15, 10, 32}
 LATE = {10, 32}
-ABSENT = {"normal-ghost", "normal-earth"}
+STARTING_UNITS = 20_000 * 100_000
+GHOST = "legend-ghost"
+EARTH = "legend-earth"
+ABSENT = {GHOST, EARTH}
+ADMIN_URL = "http://localhost:8765"
 
 
 def coords(path, stage):
@@ -61,9 +66,10 @@ def coords(path, stage):
         points[32] = (36.63075, 127.45614)
     if stage:
         require(path, "--stage-at-07 needs a coordinate file.")
-        lat, lon = points[7]
-        points[32] = (lat, lon + 0.00012)  # Simulated stop, ~11 m east of 07.
-        main.MAP_LOCATION_NAMES["sensor 32"] = "시연용 가상 지점 (32)"
+        # One filming spot for both missions. BLE names and GPS eligibility stay distinct.
+        points[32] = points[7]
+        registry = main.DEFAULT_SENSOR_REGISTRATIONS
+        registry[sid(32)] = registry[sid(32)].model_copy(update={"locationName": "시연용 가상 지점 (32)"})
     for n, point in points.items():
         require(admin_campus_map.position(*point) is not None, f"Check campus position of {sid(n)}.")
     return points
@@ -100,6 +106,10 @@ def api(response, expected=200):
 def play(f, n, points, *, ghost=False, level=1):
     # Normal API and evidence checks. Only the in-process rehearsal uses synthetic frames and clock.
     session = f.start(sensor=sid(n))
+    if n in (7, 32):
+        binding = session["sensorBinding"]
+        require((binding["latitude"], binding["longitude"]) == points[n] and
+                binding["bleName"] == {7: "opensrc1", 32: "opensrc4"}[n], "Wrong mission binding")
     uri = "/api/v1/attempts/" + session["sessionId"]
     lat, lon = points[n]
     gps = dict(f.gps_payload(), latitude=lat, longitude=lon)
@@ -141,13 +151,23 @@ def seed_players():
     # Temp DB only. Registration retries won't fire the AFTER INSERT trigger twice.
     with closing(main.open_database()) as db, db:
         main.prepare_attempts(db)
+        # Manual-only missions normally skip the draw. Stage just these two eggs
+        # before the session is read back. Completion evidence still decides the element.
+        db.execute("""CREATE TRIGGER filming_eggs AFTER INSERT ON attempts
+            WHEN NEW.sensor_id IN ('sensor 32', 'sensor 07') BEGIN
+            UPDATE attempts SET snapshot = json_set(NEW.snapshot,
+                '$.grade', 'LEGEND', '$.drawResult.grade', 'LEGEND',
+                '$.drawResult.drawMode', 'FILMING_FIXED',
+                '$.drawResult.probabilities', json_object('normalPercent', 0, 'epicPercent', 0, 'legendPercent', 100))
+            WHERE session_id = NEW.session_id;
+        END""")
         db.execute("CREATE TABLE filming_catalog(species TEXT PRIMARY KEY, grade TEXT, element TEXT)")
         db.executemany("INSERT INTO filming_catalog VALUES (?,?,?)", [
             (s, grade, element) for grade in game_economy.PRODUCTION_RATE for element in game_economy.CATALOG
             if (s := grade.lower() + "-" + element.lower()) not in ABSENT])
-        db.execute("""CREATE TRIGGER filming_start AFTER INSERT ON accounts BEGIN
+        db.execute(f"""CREATE TRIGGER filming_start AFTER INSERT ON accounts BEGIN
             INSERT INTO game_wallet_transactions (user_id, kind, units, occurred_at, source_id)
-                VALUES (NEW.user_id,'FILMING_FIXTURE',1000000000,NEW.created_at,'demo');
+                VALUES (NEW.user_id,'FILMING_FIXTURE',{STARTING_UNITS},NEW.created_at,'demo');
             INSERT INTO mission_monsters (session_id, instance_id, user_id, sensor_id, species_id,
                                           grade, element, acquired_at, cooldown_until)
                 SELECT 'seed-'||NEW.user_id||species, lower(hex(randomblob(16))), NEW.user_id, 'sensor 01',
@@ -189,18 +209,100 @@ def verify(f, stage):
                 f"Incorrect map legend for {code}")
 
 
-def check_account(f, count):
+def check_account(f, missing):
     def me(path):
         return api(f.client.get("/api/v1/me/" + path, headers=f.player))
     game = me("game")
     slots = me("collection")["slots"]
+    expected = {f"{grade.lower()}-{element.lower()}" for grade in game_economy.PRODUCTION_RATE
+                for element in game_economy.CATALOG} - missing
+    count = len(expected)
+    revealed = {slot["speciesId"] for slot in slots if slot["discovered"]}
+    require(len(slots) == 12 and revealed == expected, f"Unexpected discoveries: {revealed ^ expected}")
     found = sum(s["discovered"] for s in slots)
     require(found == count == game["ownedCount"], "Collection or storage mismatch")
     if count == 10:
-        require(1_000_000_000 <= game["balanceUnits"] < 1_000_100_000 and game["pickaxeLevel"] == 1, str(game))
+        require(game["balanceUnits"] == STARTING_UNITS and game["pickaxeLevel"] == 1, str(game))
         eligible = api(f.client.get("/api/v1/missions?view=all", headers=f.player))["items"]
         require({m["sensorId"] for m in eligible if m["eligible"]} == {sid(n) for n in VISIBLE}, "Wrong missions")
     print(f"  Collection {found}/12 | pickaxe Lv.{game['pickaxeLevel']} | wallet {game['balanceUnits']/100000:,.3f}")
+
+
+def check_reward(reward, expected):
+    monster = reward["monster"]
+    require(monster["speciesId"] == expected and monster["grade"] == "LEGEND" and monster["isNew"],
+            f"Unexpected reward for {expected}")
+    print("  NEW", expected)
+
+
+def filming_login(csrf, invalid=False):
+    message = '<p role="alert">로그인에 실패했어요. 촬영 서버를 실행한 창의 최신 비밀번호를 확인하세요.</p>' if invalid else ""
+    return HTMLResponse(
+        f"""<!doctype html><html lang="ko"><meta charset="utf-8">
+        <meta name="viewport" content="width=device-width,initial-scale=1">
+        <title>SenseLoop 촬영용 관리자</title>
+        <style>
+        body {{font:16px/1.6 system-ui,sans-serif;color:#202b3b;background:#f2f5f8;margin:10vh auto;
+              max-width:26rem;padding:1rem}}
+        h1 {{font-size:1.5rem}} form {{display:grid;gap:1rem;padding:1.5rem;background:white;border-radius:1rem}}
+        input,button {{box-sizing:border-box;width:100%;font:inherit;padding:.6rem;border:1px solid #abb6c4;
+                      border-radius:.5rem}} button {{background:#263a57;color:white;cursor:pointer}}
+        [role=alert] {{color:#ad1830}}
+        </style>
+        <h1>SenseLoop 촬영용 관리자</h1>
+        <p>촬영 서버를 실행한 창에서 Password 뒤에 표시된 비밀번호를 입력하세요. 서버를 다시 켜면 비밀번호가 바뀝니다.</p>{message}
+        <form action="/admin/login" method="post">
+        <label>아이디 <input name="username" value="demo" autocomplete="username" readonly></label>
+        <label>비밀번호 <input type="password" name="password" autocomplete="off" required autofocus></label>
+        <input type="hidden" name="csrfToken" value="{escape(csrf, quote=True)}">
+        <button type="submit">로그인</button></form></html>""",
+        status_code=401 if invalid else 200, headers=admin_auth.PRIVATE_HEADERS)
+
+
+def filming_app():
+    from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+    # This runner serves plain HTTP on loopback only. Keep the production cookie names isolated.
+    admin_auth.PREAUTH_COOKIE = "sl_filming_preauth"
+    admin_auth.SESSION_COOKIE = "sl_filming_session"
+    admin_auth.COOKIE_ATTRIBUTES = {**admin_auth.COOKIE_ATTRIBUTES, "secure": False}
+    admin_auth.render_login = filming_login
+
+    @main.app.middleware("http")
+    async def open_dashboard(request, call_next):
+        response = await call_next(request)
+        if request.url.path == "/admin/login" and response.status_code == 303 and (
+            response.headers.get("location") == "/admin/sensors"
+        ):
+            response.headers["location"] = "/admin/"
+        return response
+
+    return TrustedHostMiddleware(main.app, allowed_hosts=["localhost", "127.0.0.1"])
+
+
+def check_login(client, password):
+    login = client.get("/admin/", headers={"accept": "text/html"}, follow_redirects=True)
+    require(login.status_code == 200 and 'value="demo"' in login.text, "Missing demo login")
+    csrf = re.search(r'name="csrfToken" value="([^"]+)"', login.text)[1]
+    fields = {"username": "demo", "password": password, "csrfToken": csrf}
+    bad_csrf = client.post("/admin/login", data={**fields, "csrfToken": "wrong"})
+    require(bad_csrf.status_code == 403, "Invalid login token accepted")
+    rejected = client.post("/admin/login", data={**fields, "password": "wrong-" + password})
+    require(rejected.status_code == 401 and 'role="alert"' in rejected.text, "Invalid password accepted")
+    response = client.post("/admin/login", data=fields, follow_redirects=True)
+    require(response.status_code == 200 and response.url.path == "/admin/" and
+            'id="campus-map"' in response.text, "HTTP login or redirect failed")
+    require(client.get("/admin/").status_code == 200, "Admin session lost on refresh")
+
+
+def check_logout(client):
+    page = client.get("/admin/")
+    csrf = re.search(r'name="csrfToken" value="([^"]+)"', page.text)[1]
+    response = client.post("/admin/logout", data={"csrfToken": csrf})
+    after = client.get("/admin/", headers={"accept": "text/html"})
+    require(response.status_code == after.status_code == 303 and after.headers.get("location") == "/admin/login",
+            "Admin logout failed")
+    print("  Admin HTTP login, map, refresh and logout OK")
 
 
 def rehearse(client, points, serve, password):
@@ -220,33 +322,30 @@ def rehearse(client, points, serve, password):
             play(f, n, points, ghost=n == 32)
         f.clock = ORIGIN
         seed_players()
-        login = client.get("/admin/login")
-        csrf = re.search(r'name="csrfToken" value="([^"]+)"', login.text)[1]
-        response = client.post("/admin/login", data={"username": "demo", "password": password, "csrfToken": csrf})
-        require(response.status_code == 303, "Test login failed")
+        check_login(client, password)
         verify(f, 0)
         if serve:
+            check_logout(client)
             return
         f.player = f.register()
-        check_account(f, 10)
+        check_account(f, ABSENT)
         reward = play(f, 32, points, ghost=True)
-        require(reward["monster"]["speciesId"] == "normal-ghost" and reward["monster"]["isNew"], str(reward))
+        check_reward(reward, GHOST)
         verify(f, 1)
-        check_account(f, 11)
+        check_account(f, {EARTH})
         upgrade = api(client.post("/api/v1/me/pickaxe/upgrades", headers=f.player,
                                   json={"requestId": str(uuid4()), "expectedLevel": 2}))
         require(upgrade["level"] == 2 and upgrade["chargedUnits"] == 300000000, str(upgrade))
         reward = play(f, 7, points, level=2)
-        require(reward["monster"]["speciesId"] == "normal-earth" and reward["monster"]["isNew"], str(reward))
+        check_reward(reward, EARTH)
         verify(f, 2)
-        check_account(f, 12)
+        check_account(f, set())
+        check_logout(client)
         print("PASS | Synthetic rehearsal only. No external requests.")
 
 
-def serve_local(points, password):
+def serve_local(local_app, points, password):
     import uvicorn
-    from starlette.middleware.trustedhost import TrustedHostMiddleware
-    local_app = TrustedHostMiddleware(main.app, allowed_hosts=["localhost", "127.0.0.1"])
     stop = threading.Event()
 
     def worker():
@@ -263,7 +362,7 @@ def serve_local(points, password):
                 traceback.print_exc()
     thread = threading.Thread(target=worker, daemon=True)
     thread.start()
-    print("FILMING ONLY | http://localhost:8765/admin/ | User demo | Password", password, flush=True)
+    print(f"FILMING ONLY | {ADMIN_URL}/admin/ | User demo | Password {password}", flush=True)
     try:
         uvicorn.run(local_app, host="127.0.0.1", port=8765, access_log=False)
     finally:
@@ -292,11 +391,12 @@ if __name__ == "__main__":
         os.environ.update(SENSELOOP_DB=str(target), SENSELOOP_DEMO_MISSIONS="0", ADMIN_ID="demo",
                           SENSELOOP_TOKEN_KEY=secrets.token_hex(32))
         import admin_campus_map, admin_sensor_view, game_economy, main
-        from admin_auth import hash_password
+        import admin_auth
         from analysis_recheck_worker import publish_analysis
         from analysis_reevaluation import run_analysis_cycle
         from analysis_snapshot import read_analysis_snapshot
         from direct_history_pipeline import collect_direct_window
+        from fastapi.responses import HTMLResponse
         from fastapi.testclient import TestClient
         from mobile_history_pipeline import collect_mobile_window
         from research_map import sync_map
@@ -307,16 +407,15 @@ if __name__ == "__main__":
 
         require(main.database_path().resolve() == target and not target.exists(), "Expected a fresh, private DB")
         salt, password = secrets.token_bytes(16), secrets.token_hex(8)
-        os.environ["SENSELOOP_ADMIN_PASSWORD_HASH"] = salt.hex() + "$" + hash_password(password, salt)
+        os.environ["SENSELOOP_ADMIN_PASSWORD_HASH"] = salt.hex() + "$" + admin_auth.hash_password(password, salt)
         points = coords(opt.coords, opt.stage_at_07)
         ORIGIN = now().replace(microsecond=0)
-        # Override only the mission-grade draw in this process. Tokens and passwords stay random.
-        main.secrets = SimpleNamespace(randbelow=lambda limit: 0)
         print("Coordinates:", "file" if opt.coords else "synthetic", "| staged 32:", opt.stage_at_07)
-        client = TestClient(main.app, base_url="https://testserver", follow_redirects=False)
+        local_app = filming_app()
+        client = TestClient(local_app, base_url=ADMIN_URL, follow_redirects=False)
         try:
             rehearse(client, points, opt.serve, password)
         finally:
             client.close()
         if opt.serve:
-            serve_local(points, password)
+            serve_local(local_app, points, password)
