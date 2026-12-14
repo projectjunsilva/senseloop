@@ -42,7 +42,7 @@ def sid(n):
 VISIBLE = set(range(1, 35)) - {11, 19, 24, 25, 27, 30, 34}
 NORMAL = VISIBLE - {7, 15, 10, 32}
 LATE = {10, 32}
-RECOMMENDATIONS = (32, 7, 10)
+RECOMMENDATIONS = (7, 32)
 STARTING_UNITS = 20_000 * 100_000
 GHOST = "legend-ghost"
 EARTH = "legend-earth"
@@ -197,13 +197,14 @@ def verify(f, stage):
     expected = {n: "NORMAL" if n in NORMAL else "CAUTION" if n in LATE else "PENDING"
                 for n in range(1, 35)}
     if stage >= 1:
-        expected[32] = "INSPECTION_CANDIDATE"
-    if stage == 2:
         expected[7] = "NORMAL"
+    if stage == 2:
+        expected[32] = "INSPECTION_CANDIDATE"
     diff = {sid(n): rows[sid(n)] for n in expected if expected[n] != states[n]}
     require(not diff, "Unexpected analysis: " + str(list(diff.items())[:1])[:2200])
     require("DIRECT_STALE" in reasons[32] and
-            ("BLE_NO_OBSERVATION_REPEATED" if stage else "BLE_NO_OBSERVATION_SINGLE") in reasons[32], str(reasons))
+            ("BLE_NO_OBSERVATION_REPEATED" if stage == 2 else "BLE_NO_OBSERVATION_SINGLE") in reasons[32],
+            str(reasons))
     counts = Counter(states[n] for n in VISIBLE)
     print(f"STEP {stage} | 27 mapped {dict(counts)} | all 34 {dict(Counter(states.values()))}")
     print("  32", sorted(reasons[32]), "| 07", states[7])
@@ -400,18 +401,18 @@ def rehearse(client, points, serve, password):
         f.player = f.register()
         check_account(f, ABSENT)
         recommended_id, _ = check_mission_lists(f)
-        reward = play(f, 32, points, ghost=True, list_id=recommended_id)
-        check_reward(reward, GHOST)
+        reward = play(f, 7, points, list_id=recommended_id)
+        check_reward(reward, EARTH)
         verify(f, 1)
-        check_account(f, {EARTH})
+        check_account(f, {GHOST})
         upgrade = api(client.post("/api/v1/me/pickaxe/upgrades", headers=f.player,
                                   json={"requestId": str(uuid4()), "expectedLevel": 2}))
         require(upgrade["level"] == 2 and upgrade["chargedUnits"] == 300000000, str(upgrade))
-        _, manual_id = check_mission_lists(f, completed=sid(32))
-        reward = play(f, 7, points, level=2, list_id=manual_id)
-        check_reward(reward, EARTH)
+        _, manual_id = check_mission_lists(f, completed=sid(7))
+        reward = play(f, 32, points, ghost=True, level=2, list_id=manual_id)
+        check_reward(reward, GHOST)
         with closing(main.open_database()) as db:
-            for sensor, list_id in ((sid(32), recommended_id), (sid(7), manual_id)):
+            for sensor, list_id in ((sid(7), recommended_id), (sid(32), manual_id)):
                 start_record = main.mission_audit.start_history(db, sensor, 1)[0]
                 require(start_record["listId"] == list_id and start_record["link"] == "EXPLICIT",
                         f"Missing mission list audit for {sensor}")
