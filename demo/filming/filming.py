@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 import threading
 from types import SimpleNamespace
 from unittest.mock import patch
+from urllib.parse import urlencode
 from uuid import uuid4
 
 
@@ -236,12 +237,15 @@ def check_reward(reward, expected):
 
 
 def filming_login(csrf, invalid=False):
+    nonce = secrets.token_urlsafe(18)
+    headers = dict(admin_auth.PRIVATE_HEADERS)
+    headers["Content-Security-Policy"] += f"; style-src 'nonce-{nonce}'"
     message = '<p role="alert">로그인에 실패했어요. 촬영 서버를 실행한 창의 최신 비밀번호를 확인하세요.</p>' if invalid else ""
     return HTMLResponse(
         f"""<!doctype html><html lang="ko"><meta charset="utf-8">
         <meta name="viewport" content="width=device-width,initial-scale=1">
         <title>SenseLoop 촬영용 관리자</title>
-        <style>
+        <style nonce="{nonce}">
         body {{font:16px/1.6 system-ui,sans-serif;color:#202b3b;background:#f2f5f8;margin:10vh auto;
               max-width:26rem;padding:1rem}}
         h1 {{font-size:1.5rem}} form {{display:grid;gap:1rem;padding:1.5rem;background:white;border-radius:1rem}}
@@ -256,10 +260,11 @@ def filming_login(csrf, invalid=False):
         <label>비밀번호 <input type="password" name="password" autocomplete="off" required autofocus></label>
         <input type="hidden" name="csrfToken" value="{escape(csrf, quote=True)}">
         <button type="submit">로그인</button></form></html>""",
-        status_code=401 if invalid else 200, headers=admin_auth.PRIVATE_HEADERS)
+        status_code=401 if invalid else 200, headers=headers)
 
 
 def filming_app():
+    from fastapi.responses import RedirectResponse
     from starlette.middleware.trustedhost import TrustedHostMiddleware
 
     # This runner serves plain HTTP on loopback only. Keep the production cookie names isolated.
@@ -270,6 +275,17 @@ def filming_app():
 
     @main.app.middleware("http")
     async def open_dashboard(request, call_next):
+        # The list API also serves a minimal HTML table. Use the production dashboard
+        # for browser navigation, leaving JSON clients and operation routes untouched.
+        if (request.method == "GET" and request.url.path in ("/", "/admin/sensors", "/admin/sensors/")
+                and admin_auth.wants_html(request)):
+            query = dict(request.query_params)
+            if query.get("need") == "NULL":
+                query["need"] = "UNKNOWN"
+            if query.get("sort") == "gap":
+                query["sort"] = "gap_longest"
+            target = "/admin/" + ("?" + urlencode(query) if query else "")
+            return RedirectResponse(target, status_code=303, headers={"Cache-Control": "no-store", "Vary": "Accept"})
         response = await call_next(request)
         if request.url.path == "/admin/login" and response.status_code == 303 and (
             response.headers.get("location") == "/admin/sensors"
@@ -281,8 +297,11 @@ def filming_app():
 
 
 def check_login(client, password):
-    login = client.get("/admin/", headers={"accept": "text/html"}, follow_redirects=True)
+    browser = {"accept": "text/html,application/xhtml+xml,*/*;q=0.8"}
+    login = client.get("/admin/sensors", headers=browser, follow_redirects=True)
     require(login.status_code == 200 and 'value="demo"' in login.text, "Missing demo login")
+    nonce = re.search(r'<style nonce="([^"]+)">', login.text)[1]
+    require(f"'nonce-{nonce}'" in login.headers["content-security-policy"], "Login styles blocked")
     csrf = re.search(r'name="csrfToken" value="([^"]+)"', login.text)[1]
     fields = {"username": "demo", "password": password, "csrfToken": csrf}
     bad_csrf = client.post("/admin/login", data={**fields, "csrfToken": "wrong"})
@@ -292,7 +311,16 @@ def check_login(client, password):
     response = client.post("/admin/login", data=fields, follow_redirects=True)
     require(response.status_code == 200 and response.url.path == "/admin/" and
             'id="campus-map"' in response.text, "HTTP login or redirect failed")
-    require(client.get("/admin/").status_code == 200, "Admin session lost on refresh")
+    for path in ("/", "/admin/sensors", "/admin/sensors/", "/admin/"):
+        page = client.get(path, headers=browser, follow_redirects=True)
+        require(page.status_code == 200 and page.url.path == "/admin/" and all(
+            marker in page.text for marker in ("캠퍼스 센서 현황", "<style>", 'id="sensor-list"',
+                                                "필터 및 정렬", 'id="campus-map"')
+        ), f"Missing dashboard at {path}")
+    filtered = client.get("/admin/sensors?state=CAUTION", headers=browser, follow_redirects=True)
+    require(filtered.status_code == 200 and "지도에 2대 / 조회 결과 2대" in filtered.text, "Lost state filter")
+    listing = client.get("/admin/sensors", headers={"accept": "application/json"})
+    require(len(api(listing)["items"]) == 34 and "X-CSRF-Token" in listing.headers, "Sensor API changed")
 
 
 def check_logout(client):

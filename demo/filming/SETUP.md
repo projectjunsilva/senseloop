@@ -66,6 +66,8 @@ adb shell am start -n kr.ac.cbnu.senseloop.filming/kr.ac.cbnu.senseloop.MainActi
 
 PC에서 [촬영 관리자](http://localhost:8765/admin/)를 연다. 아이디는 `demo`로 채워져 있다. **현재 촬영 서버 PowerShell 창의 Password 뒤에 나온 값**을 입력하면 지도로 이동한다. 운영 계정이나 이전 실행의 비밀번호는 사용할 수 없다. 서버를 재시작한 뒤에는 로그인 탭을 새로고침한다. 주소는 localhost로 통일한다. 새로고침할 때마다 화면의 기준 시각과 선택 센서를 확인한다.
 
+브라우저로 `/` 또는 `/admin/sensors`를 열어도 운영 화면과 같은 **캠퍼스 센서 현황**으로 이동한다. 이전 버전에서 흰 바탕의 간이 표가 보이면 서버를 종료하지 말고 표 위의 **센서 필터 및 측정 이력**을 누른다. 같은 세션에서 현재 탐험 기록을 유지한 채 대시보드로 이동할 수 있다. 서버를 다시 시작하면 임시 DB가 초기화된다.
+
 | 촬영할 탭 | 로그인 후 열 주소 |
 |---|---|
 | 지도 전체 | http://localhost:8765/admin/#campus-map |
