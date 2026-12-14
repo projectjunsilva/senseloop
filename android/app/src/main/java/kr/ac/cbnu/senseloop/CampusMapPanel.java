@@ -291,8 +291,9 @@ final class CampusMapPanel {
                      List<MissionItem> manual, boolean loadFailed, String blockReason) {
         this.blockReason = blockReason;
         sensors.clear();
-        addMissions(recommended);
+        // A sensor can be listed in both tabs. Keep the recommended item and its list ID.
         addMissions(manual);
+        addMissions(recommended);
         receivedAt.keySet().retainAll(sensors.values());
         if (recommended != null && manual != null && !sensors.containsKey(selectedSensor)) selectedSensor = null;
         if (loadFailed) {

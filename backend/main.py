@@ -395,6 +395,16 @@ def record_mission_coordinates(db, item, stamp):
     )
 
 
+def mission_list_items(items, view):
+    recommended = sorted(
+        (item for item in items if item.participationMode == "RECOMMENDED"),
+        key=lambda item: (-(item.recommendationScore or 0), int(item.sensorId.split()[-1])),
+    )
+    manual = [item for item in items if item.participationMode == "MANUAL_ONLY"]
+    unavailable = [item for item in items if item.participationMode == "UNAVAILABLE"]
+    return {"recommended": recommended, "manual": manual, "all": recommended + manual + unavailable}[view]
+
+
 @app.get("/api/v1/missions", response_model=MissionList)
 def missions(
     view: View = "recommended",
@@ -412,14 +422,7 @@ def missions(
         views = analysis_views(db, datetime.fromisoformat(current), [item.sensorId for item in seeds])
         items = [apply_availability(db, apply_operation(db, item, views[item.sensorId]),
                                     account["user_id"], current, occupied) for item in seeds]
-        recommended = sorted(
-            (item for item in items if item.participationMode == "RECOMMENDED"),
-            key=lambda item: (-(item.recommendationScore or 0), int(item.sensorId.split()[-1])),
-        )
-        manual = [item for item in items if item.participationMode == "MANUAL_ONLY"]
-        unavailable = [item for item in items if item.participationMode == "UNAVAILABLE"]
-        displayed = {"recommended": recommended, "manual": manual,
-                     "all": recommended + manual + unavailable}[view]
+        displayed = mission_list_items(items, view)
         sensor_coordinates.prepare(db)
         for item in seeds:
             record_mission_coordinates(db, item, current)

@@ -42,6 +42,7 @@ def sid(n):
 VISIBLE = set(range(1, 35)) - {11, 19, 24, 25, 27, 30, 34}
 NORMAL = VISIBLE - {7, 15, 10, 32}
 LATE = {10, 32}
+RECOMMENDATIONS = (32, 7, 10)
 STARTING_UNITS = 20_000 * 100_000
 GHOST = "legend-ghost"
 EARTH = "legend-earth"
@@ -104,9 +105,15 @@ def api(response, expected=200):
     return response.json()
 
 
-def play(f, n, points, *, ghost=False, level=1):
+def play(f, n, points, *, ghost=False, level=1, list_id=None):
     # Normal API and evidence checks. Only the in-process rehearsal uses synthetic frames and clock.
-    session = f.start(sensor=sid(n))
+    if list_id is None:
+        session = f.start(sensor=sid(n))
+    else:
+        session = api(f.client.post("/api/v1/attempts", headers=f.player, json={
+            "sensorId": sid(n), "requestId": str(uuid4()),
+            "coreRuleVersion": main.CORE_VERSION, "listId": list_id,
+        }), 201)
     if n in (7, 32):
         binding = session["sensorBinding"]
         require((binding["latitude"], binding["longitude"]) == points[n] and
@@ -227,6 +234,42 @@ def check_account(f, missing):
         eligible = api(f.client.get("/api/v1/missions?view=all", headers=f.player))["items"]
         require({m["sensorId"] for m in eligible if m["eligible"]} == {sid(n) for n in VISIBLE}, "Wrong missions")
     print(f"  Collection {found}/12 | pickaxe Lv.{game['pickaxeLevel']} | wallet {game['balanceUnits']/100000:,.3f}")
+
+
+def filming_mission_lists(items, view):
+    if view == "all":
+        return default_mission_lists(items, view)
+    locations = {item.sensorId: item for item in items if item.latitude is not None and item.longitude is not None}
+    if view == "recommended":
+        return [
+            locations[sensor].model_copy(update={"participationMode": "RECOMMENDED"})
+            for n in RECOMMENDATIONS if (sensor := sid(n)) in locations
+            and locations[sensor].participationMode != "UNAVAILABLE"
+        ]
+    return [
+        item.model_copy(update={"participationMode": "MANUAL_ONLY", "recommendationScore": None})
+        if item.participationMode != "UNAVAILABLE" else item
+        for _, item in sorted(locations.items())
+    ]
+
+
+def check_mission_lists(f, *, completed=None):
+    recommended = api(f.client.get("/api/v1/missions?view=recommended", headers=f.player))
+    manual = api(f.client.get("/api/v1/missions?view=manual", headers=f.player))
+    require([item["sensorId"] for item in recommended["items"]] == [sid(n) for n in RECOMMENDATIONS]
+            and all(item["participationMode"] == "RECOMMENDED" for item in recommended["items"]),
+            "Unexpected filming recommendations")
+    require([item["sensorId"] for item in manual["items"]] == [sid(n) for n in sorted(VISIBLE)]
+            and all(item["participationMode"] == "MANUAL_ONLY" for item in manual["items"]),
+            "Unexpected direct selection list")
+    for listing in (recommended, manual):
+        for item in listing["items"]:
+            if item["sensorId"] == completed:
+                require(not item["eligible"] and item["unavailableReason"] == "MISSION_COOLDOWN",
+                        "Expected cooldown after completion")
+            else:
+                require(item["eligible"], f"Unexpectedly unavailable: {item['sensorId']}")
+    return recommended["listId"], manual["listId"]
 
 
 def check_reward(reward, expected):
@@ -356,15 +399,22 @@ def rehearse(client, points, serve, password):
             return
         f.player = f.register()
         check_account(f, ABSENT)
-        reward = play(f, 32, points, ghost=True)
+        recommended_id, _ = check_mission_lists(f)
+        reward = play(f, 32, points, ghost=True, list_id=recommended_id)
         check_reward(reward, GHOST)
         verify(f, 1)
         check_account(f, {EARTH})
         upgrade = api(client.post("/api/v1/me/pickaxe/upgrades", headers=f.player,
                                   json={"requestId": str(uuid4()), "expectedLevel": 2}))
         require(upgrade["level"] == 2 and upgrade["chargedUnits"] == 300000000, str(upgrade))
-        reward = play(f, 7, points, level=2)
+        _, manual_id = check_mission_lists(f, completed=sid(32))
+        reward = play(f, 7, points, level=2, list_id=manual_id)
         check_reward(reward, EARTH)
+        with closing(main.open_database()) as db:
+            for sensor, list_id in ((sid(32), recommended_id), (sid(7), manual_id)):
+                start_record = main.mission_audit.start_history(db, sensor, 1)[0]
+                require(start_record["listId"] == list_id and start_record["link"] == "EXPLICIT",
+                        f"Missing mission list audit for {sensor}")
         verify(f, 2)
         check_account(f, set())
         check_logout(client)
@@ -419,6 +469,7 @@ if __name__ == "__main__":
                           SENSELOOP_TOKEN_KEY=secrets.token_hex(32))
         import admin_campus_map, admin_sensor_view, game_economy, main
         import admin_auth
+        from main import mission_list_items as default_mission_lists
         from analysis_recheck_worker import publish_analysis
         from analysis_reevaluation import run_analysis_cycle
         from analysis_snapshot import read_analysis_snapshot
@@ -438,6 +489,7 @@ if __name__ == "__main__":
         points = coords(opt.coords, opt.stage_at_07)
         ORIGIN = now().replace(microsecond=0)
         print("Coordinates:", "file" if opt.coords else "synthetic", "| staged 32:", opt.stage_at_07)
+        main.mission_list_items = filming_mission_lists
         local_app = filming_app()
         client = TestClient(local_app, base_url=ADMIN_URL, follow_redirects=False)
         try:
