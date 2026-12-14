@@ -18,22 +18,27 @@
         <include layout="@layout/view_game_hud" />
     </LinearLayout>
 
-    <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
+        android:layout_marginHorizontal="12dp" android:layout_marginTop="14dp"
+        android:background="@drawable/rail_wood" android:orientation="horizontal">
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnRecommended" style="@style/ExploreTab"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:text="추천 장소" />
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnManual" style="@style/ExploreTab"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginStart="4dp" android:text="직접 고르기" />
+        <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnCampusMap" style="@style/ExploreTab"
+            android:layout_width="0dp" android:layout_height="match_parent" android:layout_weight="1"
+            android:layout_marginStart="4dp" android:text="지도" />
+    </LinearLayout>
+
+    <ScrollView android:id="@+id/explorationListScroll"
+        android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
         android:clipToPadding="false" android:fillViewport="true">
 
         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:orientation="vertical" android:paddingStart="12dp" android:paddingTop="14dp"
+            android:orientation="vertical" android:paddingStart="12dp"
             android:paddingEnd="12dp" android:paddingBottom="16dp">
-
-            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                android:background="@drawable/rail_wood" android:orientation="horizontal">
-                <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnRecommended" style="@style/WoodTab"
-                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                    android:text="추천 장소" />
-                <kr.ac.cbnu.senseloop.OutlineButton android:id="@+id/btnManual" style="@style/WoodTab"
-                    android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
-                    android:layout_marginStart="6dp" android:text="직접 고르기" />
-            </LinearLayout>
 
             <TextView android:id="@+id/txtWalletSummary" style="@style/StageNote"
                 android:layout_width="match_parent" android:layout_height="wrap_content"
@@ -80,4 +85,5 @@
                 android:layout_marginTop="12dp" android:orientation="vertical" />
         </LinearLayout>
     </ScrollView>
+    <include layout="@layout/view_exploration_map" />
 </LinearLayout>
