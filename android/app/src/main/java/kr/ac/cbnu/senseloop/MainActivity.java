@@ -676,6 +676,9 @@ public class MainActivity extends Activity {
         liveRecommended = null;
         liveManual = null;
         liveSelectedMission = null;
+        gameLoadFailed = false;
+        recommendedLoadFailed = false;
+        manualLoadFailed = false;
         dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
         dispatch(UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
         dispatch(UiIntegrationContract.Event.LOAD_MANUAL, "");
