@@ -21,6 +21,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
@@ -42,6 +43,7 @@ import kr.ac.cbnu.senseloop.corebridge.CoreUiAdapter;
  */
 public class MainActivity extends Activity {
     private enum Screen { MISSIONS, DETAIL, GPS, MINING, VERIFY, REWARD, ENDED, COLLECTION, SHOP, DEVELOPER }
+    private enum ExplorationTab { RECOMMENDED, MANUAL, MAP }
 
     private static final int PREVIEW_MAX_HP = 75;
     /** Matches android:rotation on imgMiningPickaxe, so the tool returns to the same rest angle. */
@@ -75,7 +77,10 @@ public class MainActivity extends Activity {
     private UiIntegrationContract.RewardSummary committedReward = null;
     private UiIntegrationContract.CollectionSnapshot liveCollection;
     private UiIntegrationContract.InventorySnapshot liveInventory;
-    private boolean manualTab = false;
+    private ExplorationTab explorationTab = ExplorationTab.RECOMMENDED;
+    private boolean detailFromManual;
+    private CampusMapPanel campusMap;
+    private boolean activityResumed;
     private boolean inventoryTab = false;
     private boolean gpsQualityOk = true;
     private boolean hasCoreMiningState = false;
@@ -222,7 +227,7 @@ public class MainActivity extends Activity {
                 recommendedLoadFailed = false;
             }
             if (screen == Screen.MISSIONS) renderMissionList();
-            if (screen == Screen.DETAIL && manualTab == manual && selectedSensor != null) {
+            if (screen == Screen.DETAIL && detailFromManual == manual && selectedSensor != null) {
                 liveSelectedMission = null;
                 for (UiIntegrationContract.MissionItem mission : missions) {
                     if (selectedSensor.equals(mission.sensorId)) {
@@ -503,6 +508,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onStop() {
         presentationVisible = false;
+        if (campusMap != null) campusMap.stop();
         stopPresentationAnimations();
         super.onStop();
     }
@@ -510,13 +516,32 @@ public class MainActivity extends Activity {
     @Override protected void onStart() {
         super.onStart();
         presentationVisible = true;
+        if (campusMap != null && explorationTab == ExplorationTab.MAP) campusMap.start();
         if (screen == Screen.VERIFY) updateVerify();
     }
 
+    @Override protected void onResume() {
+        super.onResume();
+        activityResumed = true;
+        if (campusMap != null && explorationTab == ExplorationTab.MAP) campusMap.resume();
+    }
+
+    @Override protected void onPause() {
+        activityResumed = false;
+        if (campusMap != null) campusMap.pause();
+        super.onPause();
+    }
+
     @Override protected void onDestroy() {
+        if (campusMap != null) campusMap.destroy();
         stopPresentationAnimations();
         CoreIntegration.uninstall(coreAdapter);
         super.onDestroy();
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (campusMap != null) campusMap.onLowMemory();
     }
 
     private void applySystemBarPadding() {
@@ -540,6 +565,10 @@ public class MainActivity extends Activity {
     }
 
     private void show(Screen next) {
+        if (campusMap != null) {
+            campusMap.destroy();
+            campusMap = null;
+        }
         stopPresentationAnimations();
         screen = next;
         hideSurfaceState(null);
@@ -635,8 +664,9 @@ public class MainActivity extends Activity {
         }
         visibility(R.id.btnSessionRecovery, integrations != null && sessionToCheck() != null);
         click(R.id.btnSessionRecovery, this::refreshExploration);
-        click(R.id.btnRecommended, () -> selectMissionTab(false));
-        click(R.id.btnManual, () -> selectMissionTab(true));
+        click(R.id.btnRecommended, () -> selectMissionTab(ExplorationTab.RECOMMENDED));
+        click(R.id.btnManual, () -> selectMissionTab(ExplorationTab.MANUAL));
+        click(R.id.btnCampusMap, () -> selectMissionTab(ExplorationTab.MAP));
         renderMissionList();
     }
 
@@ -646,18 +676,26 @@ public class MainActivity extends Activity {
         liveRecommended = null;
         liveManual = null;
         liveSelectedMission = null;
+        gameLoadFailed = false;
+        recommendedLoadFailed = false;
+        manualLoadFailed = false;
         dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
         dispatch(UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
         dispatch(UiIntegrationContract.Event.LOAD_MANUAL, "");
     }
 
-    private void selectMissionTab(boolean manual) {
-        manualTab = manual;
+    private void selectMissionTab(ExplorationTab tab) {
+        explorationTab = tab;
         if (integrations != null) {
-            if (manual) liveManual = null;
-            else liveRecommended = null;
-            dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
-            dispatch(manual ? UiIntegrationContract.Event.LOAD_MANUAL : UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
+            if (tab == ExplorationTab.MAP) {
+                reloadExplorationLists();
+            } else {
+                boolean manual = tab == ExplorationTab.MANUAL;
+                if (manual) liveManual = null;
+                else liveRecommended = null;
+                dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
+                dispatch(manual ? UiIntegrationContract.Event.LOAD_MANUAL : UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
+            }
         }
         renderMissionList();
     }
@@ -665,11 +703,29 @@ public class MainActivity extends Activity {
     private void renderMissionList() {
         LinearLayout list = findViewById(R.id.dynamicMissionList);
         if (list == null) return;
+        boolean showMap = explorationTab == ExplorationTab.MAP;
+        boolean manualTab = explorationTab == ExplorationTab.MANUAL;
+        findViewById(R.id.btnRecommended).setSelected(explorationTab == ExplorationTab.RECOMMENDED);
+        findViewById(R.id.btnManual).setSelected(manualTab);
+        findViewById(R.id.btnCampusMap).setSelected(showMap);
+        visibility(R.id.explorationListScroll, !showMap);
+        visibility(R.id.explorationMapPanel, showMap);
+        if (showMap) {
+            hideSurfaceState(UiIntegrationContract.Surface.MISSIONS);
+            if (campusMap == null) {
+                campusMap = new CampusMapPanel(this, findViewById(R.id.explorationMapPanel),
+                        this::openMapMission, () -> selectMissionTab(ExplorationTab.MAP));
+            }
+            List<UiIntegrationContract.MissionItem> recommended = integrations == null ? Collections.emptyList() : liveRecommended;
+            List<UiIntegrationContract.MissionItem> manual = integrations == null ? Collections.emptyList() : liveManual;
+            campusMap.setMissions(recommended, manual, recommendedLoadFailed || manualLoadFailed,
+                    mapBlockReason());
+            if (presentationVisible) campusMap.start();
+            if (activityResumed) campusMap.resume();
+            return;
+        }
+        if (campusMap != null) campusMap.stop();
         list.removeAllViews();
-        Button recommended = findViewById(R.id.btnRecommended);
-        Button manual = findViewById(R.id.btnManual);
-        recommended.setSelected(!manualTab);
-        manual.setSelected(manualTab);
         bindInventoryFullCard();
         if (integrations == null) {
             if (manualTab) {
@@ -704,7 +760,34 @@ public class MainActivity extends Activity {
     }
 
     private boolean explorationLoadFailed() {
-        return gameLoadFailed || (manualTab ? manualLoadFailed : recommendedLoadFailed);
+        boolean manual = screen == Screen.DETAIL ? detailFromManual : explorationTab == ExplorationTab.MANUAL;
+        return gameLoadFailed || (manual ? manualLoadFailed : recommendedLoadFailed);
+    }
+
+    private String mapBlockReason() {
+        if (integrations == null) return "";
+        if (gameLoadFailed) return "게임 정보를 불러오지 못했어요. 지도 탭을 다시 눌러 주세요.";
+        if (liveGame == null || pendingStartRequestId != null) return "탐험 가능 여부를 확인하고 있어요.";
+        if (liveGame.activeSessionId != null) return "진행 중인 탐험을 먼저 확인해 주세요.";
+        if (inventoryFull()) return "보관함이 가득 찼어요. 빈자리를 만들어 주세요.";
+        return "";
+    }
+
+    private void openMapMission(UiIntegrationContract.MissionItem item) {
+        if (screen != Screen.MISSIONS || explorationTab != ExplorationTab.MAP
+                || !mapBlockReason().isEmpty() || !UiMissionPolicy.canSelect(item)) return;
+        boolean manual = "MANUAL_ONLY".equals(item.participationMode);
+        List<UiIntegrationContract.MissionItem> current = manual ? liveManual : liveRecommended;
+        if (current == null || !current.contains(item)) return;
+        openMission(item, placeName(item.locationName), manual);
+    }
+
+    private void openMission(UiIntegrationContract.MissionItem item, String place, boolean manual) {
+        detailFromManual = manual;
+        liveSelectedMission = item;
+        selectedSensor = item == null ? null : item.sensorId;
+        selectedPlace = place;
+        show(Screen.DETAIL);
     }
 
     private void addExploration(LinearLayout list, String place, String hint,
@@ -728,12 +811,7 @@ public class MainActivity extends Activity {
         } else if (item != null) {
             open.setEnabled(UiMissionPolicy.canSelect(item) && !inventoryFull());
         }
-        open.setOnClickListener(v -> {
-            liveSelectedMission = item;
-            selectedSensor = item == null ? null : item.sensorId;
-            selectedPlace = place;
-            show(Screen.DETAIL);
-        });
+        open.setOnClickListener(v -> openMission(item, place, explorationTab == ExplorationTab.MANUAL));
         list.addView(card);
     }
 
@@ -752,12 +830,12 @@ public class MainActivity extends Activity {
         });
     }
 
-    private String placeName(String value) {
+    static String placeName(String value) {
         if (value == null || value.trim().isEmpty()) return "탐험 장소";
         return value.replace("도서관 뒷편", "도서관 뒤편");
     }
 
-    private String missionAvailability(UiIntegrationContract.MissionItem item) {
+    static String missionAvailability(UiIntegrationContract.MissionItem item) {
         if (item.cooldownRemainingMs > 0) {
             long minutes = (item.cooldownRemainingMs + 59_999) / 60_000;
             return "약 " + minutes + "분 후에 다시 탐험할 수 있어요.";
@@ -835,6 +913,10 @@ public class MainActivity extends Activity {
 
     @Override public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] results) {
         super.onRequestPermissionsResult(requestCode, permissions, results);
+        if (requestCode == CampusMapPanel.LOCATION_PERMISSION_REQUEST) {
+            if (campusMap != null && explorationTab == ExplorationTab.MAP) campusMap.onLocationPermissionResult();
+            return;
+        }
         if (requestCode != CorePermissions.REQUEST_CODE || !startAfterPermission) return;
         startAfterPermission = false;
         if (screen != Screen.DETAIL) return;
@@ -1660,7 +1742,7 @@ public class MainActivity extends Activity {
         switch (overlaySurface) {
             case MISSIONS:
                 dispatch(UiIntegrationContract.Event.LOAD_GAME, "");
-                dispatch(manualTab ? UiIntegrationContract.Event.LOAD_MANUAL :
+                dispatch(explorationTab == ExplorationTab.MANUAL ? UiIntegrationContract.Event.LOAD_MANUAL :
                         UiIntegrationContract.Event.LOAD_RECOMMENDED, "");
                 break;
             case MISSION_DETAIL:
